@@ -2,7 +2,7 @@
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react'
-import { BookOpen, Check, Code2, PenLine } from 'lucide-react'
+import { AlertCircle, BookOpen, Check, Code2, Loader2, PenLine } from 'lucide-react'
 import type { NoteCompanionProps } from './note-companion-props'
 import { useRouter } from 'next/navigation'
 import { useTranslation } from 'react-i18next'
@@ -71,17 +71,6 @@ export default function NoteWorkspace({
   const setOutlineOpen = (open: boolean) => {
     setOutlineOpenState(open)
     if (owner) browserStorage.writeRaw('local', `deeptutor.notes.outline:${owner}`, String(open))
-  }
-  const [focusMode, setFocusModeState] = useState(false)
-  const setFocusMode = (enabled: boolean) => {
-    setFocusModeState(enabled)
-    if (owner) browserStorage.writeRaw('local', `deeptutor.notes.focus:${owner}`, String(enabled))
-  }
-  const [typewriterMode, setTypewriterModeState] = useState(false)
-  const setTypewriterMode = (enabled: boolean) => {
-    setTypewriterModeState(enabled)
-    if (owner)
-      browserStorage.writeRaw('local', `deeptutor.notes.typewriter:${owner}`, String(enabled))
   }
   const [viewMode, setViewModeState] = useState<'live' | 'source' | 'reading'>('live')
   const lastEditModeRef = useRef<'live' | 'source'>('live')
@@ -248,10 +237,6 @@ export default function NoteWorkspace({
         setTreeOpen(browserStorage.readRaw('local', `deeptutor.notes.tree:${owner}`) === 'true')
         setOutlineOpenState(
           browserStorage.readRaw('local', `deeptutor.notes.outline:${owner}`) !== 'false'
-        )
-        setFocusModeState(browserStorage.readRaw('local', `deeptutor.notes.focus:${owner}`) === 'true')
-        setTypewriterModeState(
-          browserStorage.readRaw('local', `deeptutor.notes.typewriter:${owner}`) === 'true'
         )
         refreshPages()
         refreshSuggestions()
@@ -637,22 +622,13 @@ export default function NoteWorkspace({
         page={page}
         pages={pages}
         invalidParents={invalidParents}
-        status={status}
         busy={mutating}
         embedded={embedded}
         treeOpen={tree}
         companionOpen={Boolean(threads.open)}
-        focusMode={focusMode}
-        typewriterMode={typewriterMode}
-        sourceMode={sourceMode}
         readingMode={readingMode}
         onToggleTree={() => setTree(!tree)}
         onToggleCompanion={() => (threads.open ? foldPanel() : askAtCursor())}
-        onToggleFocusMode={() => setFocusMode(!focusMode)}
-        onToggleTypewriterMode={() => setTypewriterMode(!typewriterMode)}
-        onToggleSourceMode={() =>
-          selectViewMode(viewMode === 'source' ? 'live' : 'source')
-        }
         onToggleReadingMode={() =>
           selectViewMode(readingMode ? lastEditModeRef.current : 'reading')
         }
@@ -717,7 +693,8 @@ export default function NoteWorkspace({
             onCreate={createPage}
           />
         )}
-        <main className="dt-note-main" ref={setMainEl}>
+        <div className="dt-note-main-wrap">
+          <main className="dt-note-main" ref={setMainEl}>
           {page && margin !== 'none' && (
             <NoteOutline
               blocks={page.blocks}
@@ -769,8 +746,6 @@ export default function NoteWorkspace({
                 onFocusBlock={threads.open && !embedded ? focusBlock : undefined}
                 embedded={embedded}
                 readOnly={readingMode}
-                focusMode={focusMode}
-                typewriterMode={typewriterMode}
                 onSourceModeChange={enabled => {
                   if (enabled) {
                     lastEditModeRef.current = 'source'
@@ -794,7 +769,8 @@ export default function NoteWorkspace({
               )}
             </div>
           )}
-        </main>
+          </main>
+        </div>
         {threads.open && owner && Companion && (
           <div ref={slot} className="dt-note-companion-slot">
             <Companion
@@ -935,6 +911,20 @@ export default function NoteWorkspace({
                 </div>
               )}
             </div>
+            <span
+              className={`dt-note-statusbar-save ${status === 'Save failed' ? 'is-error' : ''} ${status === 'Saved' ? 'is-saved' : ''}`}
+              role="status"
+              aria-label={t(status)}
+              title={t(status)}
+            >
+              {status === 'Save failed' ? (
+                <AlertCircle size={13} strokeWidth={2} />
+              ) : status === 'Saved' ? (
+                <Check size={13} strokeWidth={2} />
+              ) : (
+                <Loader2 size={13} strokeWidth={2} className="animate-spin" />
+              )}
+            </span>
           </div>
         </footer>
       )}

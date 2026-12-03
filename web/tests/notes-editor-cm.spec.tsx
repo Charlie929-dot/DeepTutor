@@ -88,10 +88,7 @@ describe('countNoteText', () => {
 })
 
 describe('NoteTopBar writing mode toggles', () => {
-  it('exposes Find and replace, Source code mode, Focus mode, and Typewriter mode in the More menu', () => {
-    const onToggleFocusMode = vi.fn()
-    const onToggleTypewriterMode = vi.fn()
-    const onToggleSourceMode = vi.fn()
+  it('exposes Find and replace in the More menu without editor mode toggles or top-bar save status', () => {
     const onToggleReadingMode = vi.fn()
     const onOpenSearch = vi.fn()
     render(
@@ -99,20 +96,13 @@ describe('NoteTopBar writing mode toggles', () => {
         page={samplePage}
         pages={[{ ...samplePage, preview: '' }]}
         invalidParents={new Set()}
-        status="Saved"
         busy={false}
         embedded
         treeOpen={false}
         companionOpen={false}
-        focusMode={true}
-        typewriterMode={false}
-        sourceMode={true}
         readingMode={true}
         onToggleTree={vi.fn()}
         onToggleCompanion={vi.fn()}
-        onToggleFocusMode={onToggleFocusMode}
-        onToggleTypewriterMode={onToggleTypewriterMode}
-        onToggleSourceMode={onToggleSourceMode}
         onToggleReadingMode={onToggleReadingMode}
         onOpenSearch={onOpenSearch}
         onNavigate={vi.fn()}
@@ -124,32 +114,18 @@ describe('NoteTopBar writing mode toggles', () => {
       />
     )
 
+    expect(screen.queryByRole('status')).toBeNull()
+
     fireEvent.click(screen.getByRole('button', { name: 'More page actions' }))
     const findItem = screen.getByRole('menuitem', { name: 'Find and replace' })
-    const sourceItem = screen.getByRole('menuitemcheckbox', { name: 'Source code mode' })
-    const focusItem = screen.getByRole('menuitemcheckbox', { name: 'Focus mode' })
-    const typewriterItem = screen.getByRole('menuitemcheckbox', { name: 'Typewriter mode' })
-
     expect(findItem).toHaveAttribute('aria-keyshortcuts', 'Control+F')
-    expect(sourceItem).toHaveAttribute('aria-checked', 'true')
-    expect(sourceItem).toHaveAttribute('aria-keyshortcuts', 'Control+Slash')
-    expect(focusItem).toHaveAttribute('aria-checked', 'true')
-    expect(typewriterItem).toHaveAttribute('aria-checked', 'false')
+
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Source code mode' })).toBeNull()
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Focus mode' })).toBeNull()
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Typewriter mode' })).toBeNull()
 
     fireEvent.click(findItem)
     expect(onOpenSearch).toHaveBeenCalledOnce()
-
-    fireEvent.click(screen.getByRole('button', { name: 'More page actions' }))
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Source code mode' }))
-    expect(onToggleSourceMode).toHaveBeenCalledOnce()
-
-    fireEvent.click(screen.getByRole('button', { name: 'More page actions' }))
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Focus mode' }))
-    expect(onToggleFocusMode).toHaveBeenCalledOnce()
-
-    fireEvent.click(screen.getByRole('button', { name: 'More page actions' }))
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Typewriter mode' }))
-    expect(onToggleTypewriterMode).toHaveBeenCalledOnce()
 
     const directToggle = screen.getByRole('button', { name: 'Switch to editing view' })
     expect(directToggle).toHaveAttribute('aria-pressed', 'true')

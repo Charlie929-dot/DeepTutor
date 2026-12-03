@@ -4,17 +4,14 @@ import { useState, type MouseEvent } from 'react'
 import Link from 'next/link'
 import { useTranslation } from 'react-i18next'
 import {
-  AlignVerticalJustifyCenter,
   ArrowLeft,
   BookOpen,
   Bookmark,
   Check,
   ChevronRight,
-  Code2,
   CornerUpRight,
   FileDown,
   FileText,
-  Focus,
   MoreHorizontal,
   PanelLeft,
   PenLine,
@@ -56,20 +53,13 @@ export default function NoteTopBar({
   page,
   pages,
   invalidParents,
-  status,
   busy,
   embedded,
   treeOpen,
   companionOpen,
-  focusMode = false,
-  typewriterMode = false,
-  sourceMode = false,
   readingMode = false,
   onToggleTree,
   onToggleCompanion,
-  onToggleFocusMode,
-  onToggleTypewriterMode,
-  onToggleSourceMode,
   onToggleReadingMode,
   onOpenSearch,
   onNavigate,
@@ -82,20 +72,13 @@ export default function NoteTopBar({
   page: NotePage | null
   pages: NoteSummary[]
   invalidParents: Set<string>
-  status: NoteSaveStatus
   busy: boolean
   embedded: boolean
   treeOpen: boolean
   companionOpen: boolean
-  focusMode?: boolean
-  typewriterMode?: boolean
-  sourceMode?: boolean
   readingMode?: boolean
   onToggleTree: () => void
   onToggleCompanion: () => void
-  onToggleFocusMode?: () => void
-  onToggleTypewriterMode?: () => void
-  onToggleSourceMode?: () => void
   onToggleReadingMode?: () => void
   onOpenSearch?: () => void
   onNavigate: (event: MouseEvent<HTMLAnchorElement>, id: string) => void
@@ -201,12 +184,6 @@ export default function NoteTopBar({
           </span>
         )}
       </nav>
-      <span
-        className={`dt-note-status ${status === 'Save failed' ? 'is-error' : ''} ${status === 'Saved' ? 'is-idle' : ''}`}
-        role="status"
-      >
-        {t(status)}
-      </span>
       <button
         className={`dt-note-ask ${companionOpen ? 'is-active' : ''}`}
         aria-pressed={companionOpen}
@@ -331,69 +308,21 @@ export default function NoteTopBar({
                   <Bookmark size={14} />
                   {t('Insert favorite')}
                 </button>
-                {(onOpenSearch || onToggleSourceMode || onToggleFocusMode || onToggleTypewriterMode) && (
+                {onOpenSearch && (
                   <>
                     <div className="dt-menu-divider" />
-                    {onOpenSearch && (
-                      <button
-                        role="menuitem"
-                        className="dt-menu-item"
-                        aria-keyshortcuts="Control+F"
-                        onClick={() => {
-                          setOpen(false)
-                          onOpenSearch()
-                        }}
-                      >
-                        <Search size={14} />
-                        <span className="flex-1">{t('Find and replace')}</span>
-                      </button>
-                    )}
-                    {onToggleSourceMode && (
-                      <button
-                        role="menuitemcheckbox"
-                        aria-checked={sourceMode}
-                        aria-keyshortcuts="Control+Slash"
-                        className="dt-menu-item"
-                        onClick={() => {
-                          setOpen(false)
-                          onToggleSourceMode()
-                        }}
-                      >
-                        <Code2 size={14} />
-                        <span className="flex-1">{t('Source code mode')}</span>
-                        {sourceMode && <Check size={14} />}
-                      </button>
-                    )}
-                    {onToggleFocusMode && (
-                      <button
-                        role="menuitemcheckbox"
-                        aria-checked={focusMode}
-                        className="dt-menu-item"
-                        onClick={() => {
-                          setOpen(false)
-                          onToggleFocusMode()
-                        }}
-                      >
-                        <Focus size={14} />
-                        <span className="flex-1">{t('Focus mode')}</span>
-                        {focusMode && <Check size={14} />}
-                      </button>
-                    )}
-                    {onToggleTypewriterMode && (
-                      <button
-                        role="menuitemcheckbox"
-                        aria-checked={typewriterMode}
-                        className="dt-menu-item"
-                        onClick={() => {
-                          setOpen(false)
-                          onToggleTypewriterMode()
-                        }}
-                      >
-                        <AlignVerticalJustifyCenter size={14} />
-                        <span className="flex-1">{t('Typewriter mode')}</span>
-                        {typewriterMode && <Check size={14} />}
-                      </button>
-                    )}
+                    <button
+                      role="menuitem"
+                      className="dt-menu-item"
+                      aria-keyshortcuts="Control+F"
+                      onClick={() => {
+                        setOpen(false)
+                        onOpenSearch()
+                      }}
+                    >
+                      <Search size={14} />
+                      <span className="flex-1">{t('Find and replace')}</span>
+                    </button>
                   </>
                 )}
                 <div className="dt-menu-divider" />
