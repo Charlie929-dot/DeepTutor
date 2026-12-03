@@ -92,6 +92,7 @@ describe('NoteTopBar writing mode toggles', () => {
     const onToggleFocusMode = vi.fn()
     const onToggleTypewriterMode = vi.fn()
     const onToggleSourceMode = vi.fn()
+    const onToggleReadingMode = vi.fn()
     const onOpenSearch = vi.fn()
     render(
       <NoteTopBar
@@ -106,11 +107,13 @@ describe('NoteTopBar writing mode toggles', () => {
         focusMode={true}
         typewriterMode={false}
         sourceMode={true}
+        readingMode={true}
         onToggleTree={vi.fn()}
         onToggleCompanion={vi.fn()}
         onToggleFocusMode={onToggleFocusMode}
         onToggleTypewriterMode={onToggleTypewriterMode}
         onToggleSourceMode={onToggleSourceMode}
+        onToggleReadingMode={onToggleReadingMode}
         onOpenSearch={onOpenSearch}
         onNavigate={vi.fn()}
         onOpenPage={vi.fn()}
@@ -148,10 +151,10 @@ describe('NoteTopBar writing mode toggles', () => {
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Typewriter mode' }))
     expect(onToggleTypewriterMode).toHaveBeenCalledOnce()
 
-    const directToggle = screen.getByRole('button', { name: 'Switch to live preview' })
+    const directToggle = screen.getByRole('button', { name: 'Switch to editing view' })
     expect(directToggle).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(directToggle)
-    expect(onToggleSourceMode).toHaveBeenCalledTimes(2)
+    expect(onToggleReadingMode).toHaveBeenCalledOnce()
   })
 })
 

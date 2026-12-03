@@ -3693,7 +3693,7 @@
   "Clash round · {{done}} of {{total}}": "Turno di scontro · {{done}} di {{total}}",
   "Saving": "Risparmiare",
   "Mastery path": "Percorso di maestria",
-  "Reading": "Lettura",
+  "Reading": "Reading",
   "Read aloud": "Leggi ad alta voce",
   "Reading aloud": "Leggere ad alta voce",
   "Stop reading aloud": "Smetti di leggere ad alta voce",
@@ -6717,5 +6717,14 @@
   "Live preview": "Live preview",
   "Switch to live preview": "Switch to live preview",
   "Switch to source code mode": "Switch to source code mode",
-  "{{count}} backlinks": "{{count}} backlinks"
+  "{{count}} backlinks": "{{count}} backlinks",
+  "Reading view": "Reading",
+  "Editing view": "Editing view",
+  "Switch to reading view": "Switch to reading view",
+  "Switch to editing view": "Switch to editing view",
+  "1 backlink": "1 backlink",
+  "{{words}} words  {{chars}} characters": "{{words}} words  {{chars}} characters",
+  "Editor view mode": "Editor view mode",
+  "Source mode": "Source mode",
+  "Live Preview": "Live Preview"
 }

@@ -140,7 +140,7 @@ export interface NoteEditorHandle {
   /** The block the caret is in, for "ask Dito" from outside the page. */
   cursorBlockId: () => string | null
   hasBlock: (id: string) => boolean
-  toggleSourceMode?: () => void
+  toggleSourceMode?: (force?: boolean) => void
   openSearch?: () => void
 }
 
@@ -373,6 +373,7 @@ export default function NoteEditor({
   onDeleteThread,
   onFocusBlock,
   embedded = false,
+  readOnly = false,
   focusMode = false,
   typewriterMode = false,
   onSourceModeChange,
@@ -395,6 +396,7 @@ export default function NoteEditor({
   /** The block the learner clicked or moved the cursor into. */
   onFocusBlock?: (blockId: string) => void
   embedded?: boolean
+  readOnly?: boolean
   focusMode?: boolean
   typewriterMode?: boolean
   onSourceModeChange?: (enabled: boolean) => void
@@ -652,8 +654,8 @@ export default function NoteEditor({
         return all[0]?.id ?? null
       },
       hasBlock: id => blocksRef.current.some(b => b.id === id),
-      toggleSourceMode: () => {
-        markTextRef.current?.toggleSourceMode()
+      toggleSourceMode: (force?: boolean) => {
+        markTextRef.current?.toggleSourceMode(force)
       },
       openSearch: () => {
         markTextRef.current?.openSearch()
@@ -1284,7 +1286,7 @@ export default function NoteEditor({
         <NoteRichCard
           block={block}
           allBlocks={blocks}
-          readOnly={!editable}
+          readOnly={!editable || readOnly}
           onUpdate={(id, updater) => updateRichBlock(id, updater, true)}
           onRemove={id => commitBlocks(blocksRef.current.filter(b => b.id !== id), true)}
           onMove={(id, direction) =>
@@ -1464,7 +1466,7 @@ export default function NoteEditor({
         markdown={editorMarkdown}
         blocks={blocks}
         language={i18n?.language}
-        readOnly={!editable}
+        readOnly={!editable || readOnly}
         focusMode={focusMode}
         typewriterMode={typewriterMode}
         enableSearch

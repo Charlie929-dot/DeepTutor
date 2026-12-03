@@ -4094,7 +4094,7 @@
   "Clash round · {{done}} of {{total}}": "Tour d'affrontement · {{done}} sur {{total}}",
   "Saving": "Enregistrement",
   "Mastery path": "Parcours de maîtrise",
-  "Reading": "Lecture",
+  "Reading": "Reading",
   "Unavailable": "Indisponible",
   "Nothing available to attach yet — create a knowledge base, book, or mastery path first.": "Rien à attacher pour le moment — créez d'abord une base de connaissances, un livre ou un parcours de maîtrise.",
   "Weakest: {{name}}": "Plus faible : {{name}}",
@@ -7604,5 +7604,14 @@
   "Live preview": "Live preview",
   "Switch to live preview": "Switch to live preview",
   "Switch to source code mode": "Switch to source code mode",
-  "{{count}} backlinks": "{{count}} backlinks"
+  "{{count}} backlinks": "{{count}} backlinks",
+  "Reading view": "Reading",
+  "Editing view": "Editing view",
+  "Switch to reading view": "Switch to reading view",
+  "Switch to editing view": "Switch to editing view",
+  "1 backlink": "1 backlink",
+  "{{words}} words  {{chars}} characters": "{{words}} words  {{chars}} characters",
+  "Editor view mode": "Editor view mode",
+  "Source mode": "Source mode",
+  "Live Preview": "Live Preview"
 }

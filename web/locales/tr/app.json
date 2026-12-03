@@ -3565,7 +3565,7 @@
   "Clash round · {{done}} of {{total}}": "Çatışma turu · {{done}} / {{total}}",
   "Saving": "Kaydediliyor",
   "Mastery path": "Ustalık yolu",
-  "Reading": "Okuma",
+  "Reading": "Reading",
   "Read aloud": "Sesli oku",
   "Reading aloud": "Sesli okunuyor",
   "Stop reading aloud": "Sesli okumayı durdur",
@@ -6699,5 +6699,14 @@
   "Live preview": "Live preview",
   "Switch to live preview": "Switch to live preview",
   "Switch to source code mode": "Switch to source code mode",
-  "{{count}} backlinks": "{{count}} backlinks"
+  "{{count}} backlinks": "{{count}} backlinks",
+  "Reading view": "Reading",
+  "Editing view": "Editing view",
+  "Switch to reading view": "Switch to reading view",
+  "Switch to editing view": "Switch to editing view",
+  "1 backlink": "1 backlink",
+  "{{words}} words  {{chars}} characters": "{{words}} words  {{chars}} characters",
+  "Editor view mode": "Editor view mode",
+  "Source mode": "Source mode",
+  "Live Preview": "Live Preview"
 }

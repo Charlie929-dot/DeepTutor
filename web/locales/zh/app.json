@@ -6699,5 +6699,14 @@
   "Live preview": "实时预览",
   "Switch to live preview": "切换到实时预览",
   "Switch to source code mode": "切换到源码模式",
-  "{{count}} backlinks": "{{count}} 条反向链接"
+  "{{count}} backlinks": "{{count}} 条反向链接",
+  "Reading view": "阅读模式",
+  "Editing view": "编辑模式",
+  "Switch to reading view": "切换到阅读模式",
+  "Switch to editing view": "切换到编辑模式",
+  "1 backlink": "1 条反向链接",
+  "{{words}} words  {{chars}} characters": "{{words}} 词  {{chars}} 字符",
+  "Editor view mode": "编辑器视图模式",
+  "Source mode": "源码模式",
+  "Live Preview": "实时预览"
 }

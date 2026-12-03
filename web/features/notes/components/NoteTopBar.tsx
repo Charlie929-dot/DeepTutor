@@ -17,6 +17,7 @@ import {
   Focus,
   MoreHorizontal,
   PanelLeft,
+  PenLine,
   Pin,
   PinOff,
   Search,
@@ -63,11 +64,13 @@ export default function NoteTopBar({
   focusMode = false,
   typewriterMode = false,
   sourceMode = false,
+  readingMode = false,
   onToggleTree,
   onToggleCompanion,
   onToggleFocusMode,
   onToggleTypewriterMode,
   onToggleSourceMode,
+  onToggleReadingMode,
   onOpenSearch,
   onNavigate,
   onOpenPage,
@@ -87,11 +90,13 @@ export default function NoteTopBar({
   focusMode?: boolean
   typewriterMode?: boolean
   sourceMode?: boolean
+  readingMode?: boolean
   onToggleTree: () => void
   onToggleCompanion: () => void
   onToggleFocusMode?: () => void
   onToggleTypewriterMode?: () => void
   onToggleSourceMode?: () => void
+  onToggleReadingMode?: () => void
   onOpenSearch?: () => void
   onNavigate: (event: MouseEvent<HTMLAnchorElement>, id: string) => void
   /** Opens another page from the page switcher, saving this one first. */
@@ -210,18 +215,21 @@ export default function NoteTopBar({
         <Sparkles size={14} strokeWidth={1.8} />
         {t('Ask Dito')}
       </button>
-      {onToggleSourceMode && page && (
-        <Tooltip label={t(sourceMode ? 'Live preview' : 'Source code mode')} side="bottom">
+      {onToggleReadingMode && page && (
+        <Tooltip
+          label={t(readingMode ? 'Editing view' : 'Reading view')}
+          side="bottom"
+        >
           <button
             className="dt-note-icon-button"
-            aria-label={t(sourceMode ? 'Switch to live preview' : 'Switch to source code mode')}
-            aria-pressed={sourceMode}
-            onClick={onToggleSourceMode}
+            aria-label={t(readingMode ? 'Switch to editing view' : 'Switch to reading view')}
+            aria-pressed={readingMode}
+            onClick={onToggleReadingMode}
           >
-            {sourceMode ? (
-              <BookOpen size={16} strokeWidth={1.7} />
+            {readingMode ? (
+              <PenLine size={16} strokeWidth={1.7} />
             ) : (
-              <Code2 size={16} strokeWidth={1.7} />
+              <BookOpen size={16} strokeWidth={1.7} />
             )}
           </button>
         </Tooltip>
