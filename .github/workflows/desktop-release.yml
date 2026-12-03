@@ -60,12 +60,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: macos-arm64
-            name: Open DeepTutor for MacOS with Apple Silicon
-            runner: macos-15
-          - target: macos-x64
-            name: Open DeepTutor for MacOS with Intel Silicon
-            runner: macos-15-intel
           - target: windows-x64
             name: Open DeepTutor for Windows
             runner: windows-2025
@@ -273,8 +267,6 @@ jobs:
               ...context.repo, release_id: release.id, per_page: 100,
             });
             const versioned = [
-              `Open-DeepTutor-MacOS-Apple-Silicon-${tag}.dmg`,
-              `Open-DeepTutor-MacOS-Intel-${tag}.dmg`,
               `Open-DeepTutor-Windows-${tag}-Setup.exe`,
               `Open-DeepTutor-Windows-${tag}-Portable.zip`,
             ];

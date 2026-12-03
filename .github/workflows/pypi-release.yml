@@ -12,8 +12,6 @@ name: PyPI Release
 # project to trust this workflow file, then no API token secret is needed.
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:

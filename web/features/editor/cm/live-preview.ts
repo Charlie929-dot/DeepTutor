@@ -1,4 +1,4 @@
-import { syntaxTree } from '@codemirror/language'
+import { foldService, syntaxTree } from '@codemirror/language'
 import {
   RangeSetBuilder,
   StateEffect,
@@ -13,6 +13,7 @@ import {
   type ViewUpdate,
 } from '@codemirror/view'
 import { getSpanForBlockId, getBlockIdAtPos } from './block-tracker'
+import { getHeadingSectionRange } from './brackets-and-commands'
 import { isDeepTutorFenceLine } from './deeptutor-blocks'
 import {
   BulletMarkerWidget,
@@ -24,6 +25,27 @@ import {
   TableWidget,
   TaskCheckboxWidget,
 } from './widgets'
+
+export const markdownFoldService = foldService.of((state, lineStart, lineEnd) => {
+  const heading = getHeadingSectionRange(state, lineStart)
+  if (heading && heading.sectionTo > lineEnd) {
+    return { from: lineEnd, to: heading.sectionTo }
+  }
+
+  let fenceFold: { from: number; to: number } | null = null
+  const tree = syntaxTree(state)
+  tree.iterate({
+    from: lineStart,
+    to: lineEnd,
+    enter(node) {
+      if (node.name === 'FencedCode' && node.from >= lineStart && node.to > lineEnd) {
+        fenceFold = { from: lineEnd, to: node.to }
+        return false
+      }
+    },
+  })
+  return fenceFold
+})
 
 export const setMouseSelectingEffect = StateEffect.define<boolean>()
 
@@ -434,6 +456,9 @@ function buildInlineLivePreviewDecorations(view: EditorView): DecorationSet {
         if (!selectionTouches(state, start, end)) {
           items.push({ from: start, to: start + 3, deco: Decoration.replace({}), isReplace: true })
           items.push({ from: end - 4, to: end, deco: Decoration.replace({}), isReplace: true })
+        } else {
+          items.push({ from: start, to: start + 3, deco: Decoration.mark({ class: 'cm-dt-syntax' }) })
+          items.push({ from: end - 4, to: end, deco: Decoration.mark({ class: 'cm-dt-syntax' }) })
         }
       }
 
@@ -449,6 +474,9 @@ function buildInlineLivePreviewDecorations(view: EditorView): DecorationSet {
         if (!selectionTouches(state, start, end)) {
           items.push({ from: start, to: start + 6, deco: Decoration.replace({}), isReplace: true })
           items.push({ from: end - 7, to: end, deco: Decoration.replace({}), isReplace: true })
+        } else {
+          items.push({ from: start, to: start + 6, deco: Decoration.mark({ class: 'cm-dt-syntax' }) })
+          items.push({ from: end - 7, to: end, deco: Decoration.mark({ class: 'cm-dt-syntax' }) })
         }
       }
 
@@ -516,6 +544,8 @@ function buildInlineLivePreviewDecorations(view: EditorView): DecorationSet {
             const nextChar = doc.sliceString(node.to, node.to + 1)
             const hideTo = nextChar === ' ' ? node.to + 1 : node.to
             items.push({ from: node.from, to: hideTo, deco: Decoration.replace({}), isReplace: true })
+          } else {
+            items.push({ from: node.from, to: node.to, deco: Decoration.mark({ class: 'cm-dt-syntax' }) })
           }
           return
         }
@@ -540,6 +570,8 @@ function buildInlineLivePreviewDecorations(view: EditorView): DecorationSet {
             const nextChar = doc.sliceString(node.to, node.to + 1)
             const hideTo = nextChar === ' ' ? node.to + 1 : node.to
             items.push({ from: node.from, to: hideTo, deco: Decoration.replace({}), isReplace: true })
+          } else {
+            items.push({ from: node.from, to: node.to, deco: Decoration.mark({ class: 'cm-dt-syntax' }) })
           }
           return
         }
@@ -613,6 +645,8 @@ function buildInlineLivePreviewDecorations(view: EditorView): DecorationSet {
           if (parent && parent.name !== 'FencedCode') {
             if (!selectionTouches(state, parent.from, parent.to)) {
               items.push({ from: node.from, to: node.to, deco: Decoration.replace({}), isReplace: true })
+            } else {
+              items.push({ from: node.from, to: node.to, deco: Decoration.mark({ class: 'cm-dt-syntax' }) })
             }
           }
           return
@@ -629,14 +663,16 @@ function buildInlineLivePreviewDecorations(view: EditorView): DecorationSet {
               attributes: href ? { 'data-href': href } : undefined,
             }),
           })
-          if (!nodeTouched) {
-            let child = node.node.firstChild
-            while (child) {
-              if (child.name === 'LinkMark' || child.name === 'URL') {
+          let child = node.node.firstChild
+          while (child) {
+            if (child.name === 'LinkMark' || child.name === 'URL') {
+              if (!nodeTouched) {
                 items.push({ from: child.from, to: child.to, deco: Decoration.replace({}), isReplace: true })
+              } else {
+                items.push({ from: child.from, to: child.to, deco: Decoration.mark({ class: 'cm-dt-syntax' }) })
               }
-              child = child.nextSibling
             }
+            child = child.nextSibling
           }
           return
         }

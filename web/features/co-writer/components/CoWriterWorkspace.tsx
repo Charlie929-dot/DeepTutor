@@ -74,6 +74,7 @@ import { useSelectionEdit } from "@/features/co-writer/hooks/useSelectionEdit";
 import type { LLMSelection } from "@/features/chat/model/protocol";
 import type {
   EditorBlockAction,
+  EditorContextMenuExtras,
   EditorFormatType,
   EditorSelectionInfo,
   MarkdownEditorHandle,
@@ -633,7 +634,11 @@ export default function CoWriterWorkspace({ docId, onBack }: CoWriterWorkspacePr
         ) {
           return;
         }
-        hideSelectionPopover();
+        if (selectionPopover.visible) {
+          hideSelectionPopover();
+        } else {
+          setSelectedRange(null);
+        }
         return;
       }
 
@@ -644,13 +649,6 @@ export default function CoWriterWorkspace({ docId, onBack }: CoWriterWorkspacePr
         start >= 0 && end >= start && end <= currentMd.length
           ? currentMd.slice(start, end)
           : info.text;
-
-      const width = 360;
-      const left = Math.min(
-        Math.max(info.rect.right - width / 2, 12),
-        window.innerWidth - width - 12,
-      );
-      const top = Math.max(info.rect.top - 98, 12);
 
       setSelectedRange((prev) => {
         const changed =
@@ -669,13 +667,40 @@ export default function CoWriterWorkspace({ docId, onBack }: CoWriterWorkspacePr
         }
         return { start, end, text, snapshot: currentMd };
       });
-      setSelectionPopover((prev) => ({
-        visible: true,
-        top: selectionPopoverPinned ? prev.top : top,
-        left: selectionPopoverPinned ? prev.left : left,
-      }));
     },
-    [hideSelectionPopover, isEditing, selectionPopoverPinned],
+    [hideSelectionPopover, isEditing, selectionPopover.visible],
+  );
+
+  const coWriterContextMenuExtras = useMemo<EditorContextMenuExtras>(
+    () => ({
+      onAskAI: (ctx, instruction) => {
+        const currentMd = markdownRef.current;
+        const targetText =
+          (ctx.hasSelection ? ctx.selectedText : ctx.sectionText) || currentMd;
+        if (!targetText.trim()) return;
+        const idx = currentMd.indexOf(targetText);
+        const start = idx >= 0 ? idx : 0;
+        const end = idx >= 0 ? idx + targetText.length : currentMd.length;
+
+        setSelectedRange((prev) =>
+          ctx.hasSelection && prev && prev.snapshot === currentMd
+            ? prev
+            : { start, end, text: targetText, snapshot: currentMd },
+        );
+        if (instruction) {
+          setSelectionInstruction(instruction);
+        }
+        const width = 360;
+        const left = Math.min(
+          Math.max(ctx.cursorRect.right - width / 2, 12),
+          window.innerWidth - width - 12,
+        );
+        const top = Math.max(ctx.cursorRect.top - 98, 12);
+        setSelectionPopoverPinned(false);
+        setSelectionPopover({ visible: true, top, left });
+      },
+    }),
+    [],
   );
 
   const insertSnippet = useCallback(
@@ -1942,6 +1967,7 @@ export default function CoWriterWorkspace({ docId, onBack }: CoWriterWorkspacePr
                 ariaLabel={t("Editor")}
                 minHeight="100%"
                 className="min-h-full"
+                contextMenuExtras={coWriterContextMenuExtras}
                 onChange={(nextMarkdown) => handleMarkdownChange(nextMarkdown)}
                 onSelectionChange={handleMarkTextSelectionChange}
               />

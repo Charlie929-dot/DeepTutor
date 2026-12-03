@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import {
   AlignVerticalJustifyCenter,
   ArrowLeft,
+  BookOpen,
   Bookmark,
   Check,
   ChevronRight,
@@ -209,6 +210,22 @@ export default function NoteTopBar({
         <Sparkles size={14} strokeWidth={1.8} />
         {t('Ask Dito')}
       </button>
+      {onToggleSourceMode && page && (
+        <Tooltip label={t(sourceMode ? 'Live preview' : 'Source code mode')} side="bottom">
+          <button
+            className="dt-note-icon-button"
+            aria-label={t(sourceMode ? 'Switch to live preview' : 'Switch to source code mode')}
+            aria-pressed={sourceMode}
+            onClick={onToggleSourceMode}
+          >
+            {sourceMode ? (
+              <BookOpen size={16} strokeWidth={1.7} />
+            ) : (
+              <Code2 size={16} strokeWidth={1.7} />
+            )}
+          </button>
+        </Tooltip>
+      )}
       <div ref={menu} className="relative">
         <Tooltip label={t('More')} side="bottom" suppressed={open}>
           <button

@@ -25,6 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       image_tag: ${{ steps.validate.outputs.image_tag }}
+      image_name: ${{ steps.validate.outputs.image_name }}
       is_stable: ${{ steps.validate.outputs.is_stable }}
     steps:
       - name: Require an image version tag
@@ -49,8 +50,10 @@ jobs:
               )
           # '+' is valid version metadata but not valid in an OCI tag.
           image_tag = tag[1:].replace("+", "-")
+          owner = os.environ["GITHUB_REPOSITORY_OWNER"].lower()
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write(f"image_tag={image_tag}\n")
+              output.write(f"image_name=ghcr.io/{owner}/deeptutor\n")
               output.write(
                   "is_stable="
                   + str(bool(re.fullmatch(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", tag))).lower()
@@ -89,7 +92,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/hkuds/deeptutor
+          images: ${{ needs.validate-release-tag.outputs.image_name }}
           tags: |
             type=raw,value=${{ needs.validate-release-tag.outputs.image_tag }}
             type=raw,value=latest,enable=${{ github.event.release.prerelease == false && needs.validate-release-tag.outputs.is_stable == 'true' }}

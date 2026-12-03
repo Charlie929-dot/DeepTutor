@@ -752,14 +752,40 @@ export default function NoteWorkspace({
               )}
             </div>
           )}
-          {noteStats && (noteStats.words > 0 || noteStats.characters > 0) && (
+          {noteStats && (
             <div className="dt-note-stats" aria-live="off">
-              <span>
-                {t('{{words}} words · {{chars}} chars', {
-                  words: noteStats.words,
-                  chars: noteStats.characters,
-                })}
-              </span>
+              <div className="dt-note-stats-bar">
+                {backlinks.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      className="dt-note-stats-btn"
+                      onClick={() =>
+                        mainEl
+                          ?.querySelector('.dt-note-backlinks')
+                          ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+                      }
+                    >
+                      {t('{{count}} backlinks', { count: backlinks.length })}
+                    </button>
+                    <span className="dt-note-stats-sep" aria-hidden="true" />
+                  </>
+                )}
+                <span>
+                  {t('{{words}} words · {{chars}} chars', {
+                    words: noteStats.words,
+                    chars: noteStats.characters,
+                  })}
+                </span>
+                <span className="dt-note-stats-sep" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="dt-note-stats-btn"
+                  onClick={() => editor.current?.toggleSourceMode?.()}
+                >
+                  {t(sourceMode ? 'Source' : 'Live preview')}
+                </button>
+              </div>
             </div>
           )}
         </main>

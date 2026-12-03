@@ -43,7 +43,7 @@
 }
 
 .dt-editor-shell[data-mode='document'] .dt-editor-host {
-  padding: 18px var(--document-gutter, 42px) 64px;
+  padding: 18px var(--document-gutter, 48px) 64px;
   min-height: var(--dt-editor-min-height, 60vh);
 }
 
@@ -99,7 +99,7 @@
   .cm-line.cm-dt-h-active[data-heading-badge]::before {
   content: attr(data-heading-badge);
   position: absolute;
-  left: -34px;
+  left: -42px;
   top: 50%;
   transform: translateY(-50%);
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
@@ -552,6 +552,80 @@
 
 .dt-editor-source-exit:hover {
   background: var(--accent, var(--secondary));
+}
+
+/* ---- Obsidian Muted Markdown Syntax & Minimalist Fold Gutter ---- */
+.dt-editor-shell .cm-dt-syntax {
+  color: var(--muted-foreground);
+  opacity: 0.54;
+  font-weight: 400;
+}
+
+.dt-editor-shell:not([data-source-mode='true']) .cm-editor .cm-gutters {
+  background: transparent;
+  border-right: none;
+  min-width: 18px;
+}
+
+.dt-editor-shell:not([data-source-mode='true']) .cm-foldGutter {
+  width: 18px;
+}
+
+.dt-editor-shell .cm-foldGutter .cm-gutterElement {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+}
+
+.dt-editor-shell .cm-dt-fold-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--muted-foreground);
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease;
+  user-select: none;
+}
+
+.dt-editor-shell .cm-editor:hover .cm-dt-fold-chevron,
+.dt-editor-shell .cm-line:hover .cm-dt-fold-chevron {
+  opacity: 0.65;
+}
+
+.dt-editor-shell .cm-dt-fold-chevron:hover {
+  opacity: 1 !important;
+  color: var(--foreground);
+}
+
+.dt-editor-shell .cm-dt-fold-chevron.is-folded {
+  opacity: 0.85;
+  color: var(--primary);
+}
+
+.dt-editor-shell .cm-foldPlaceholder {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 6px;
+  margin: 0 4px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--foreground) 5%, transparent);
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.dt-editor-shell .cm-foldPlaceholder:hover {
+  color: var(--foreground);
+  border-color: var(--primary);
 }
 
 /* ---- Obsidian Callout Widget ---- */

@@ -499,8 +499,6 @@ export default function NoteEditor({
       setBlocks(fresh)
       setEditorMarkdown(noteBlocksToMarkdown(fresh))
       activeBlockIdRef.current = fresh[0]?.id ?? null
-      setSelectionInfo(null)
-      setToolbarPanel(null)
       setMenu(null)
     }
   }, [page])
@@ -1312,19 +1310,6 @@ export default function NoteEditor({
     return { left, top }
   }, [containerEl, embedded, menu])
 
-  const toolbarCoords = useMemo(() => {
-    if (!selectionInfo || !editable) return null
-    const hostRect = embedded && containerEl ? containerEl.getBoundingClientRect() : null
-    const minCenter = hostRect ? Math.max(180, hostRect.left + 170) : 180
-    const maxCenter = hostRect
-      ? Math.max(minCenter, Math.min(window.innerWidth - 180, hostRect.right - 170))
-      : Math.max(180, window.innerWidth - 220)
-    const rawCenter = selectionInfo.rect.left + selectionInfo.rect.width / 2
-    const left = Math.min(Math.max(minCenter, rawCenter), maxCenter)
-    const top = Math.max(56, selectionInfo.rect.top - 48)
-    return { left, top }
-  }, [containerEl, editable, embedded, selectionInfo])
-
   const contextMenuExtras = useMemo(
     () => ({
       onAskAI: (
@@ -1489,8 +1474,6 @@ export default function NoteEditor({
         onSourceModeChange={enabled => {
           sourceModeRef.current = enabled
           if (enabled) {
-            setSelectionInfo(null)
-            setToolbarPanel(null)
             setMenu(null)
           }
           latestRef.current.onSourceModeChange?.(enabled)
@@ -1508,10 +1491,6 @@ export default function NoteEditor({
             activeBlockIdRef.current = blockId
             latestRef.current.onFocusBlock?.(blockId)
           }
-        }}
-        onSelectionChange={info => {
-          setSelectionInfo(info)
-          if (!info) setToolbarPanel(null)
         }}
         onTriggerSlash={trigger => {
           setMenuSelectedIndex(0)
@@ -1594,140 +1573,6 @@ export default function NoteEditor({
             key={`review-highlight-${s.id}`}
           >{`.dt-note-editor [data-note-block-id="${CSS.escape(s.block_id)}"] { background: color-mix(in srgb, var(--primary) 5%, transparent); box-shadow: -4px 0 0 color-mix(in srgb, var(--primary) 5%, transparent), 4px 0 0 color-mix(in srgb, var(--primary) 5%, transparent); border-radius: 6px; }`}</style>
         ))}
-
-      {toolbarCoords &&
-        selectionInfo &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            className="dt-note-toolbar"
-            style={{
-              position: 'fixed',
-              left: `${toolbarCoords.left}px`,
-              top: `${toolbarCoords.top}px`,
-              transform: 'translateX(-50%)',
-              zIndex: 60,
-            }}
-            onMouseDown={e => {
-              if (!(e.target as HTMLElement).closest('input')) e.preventDefault()
-            }}
-          >
-            <button
-              type="button"
-              className={`dt-note-toolbar-ai ${toolbarPanel === 'ai' ? 'is-open' : ''}`}
-              aria-haspopup="menu"
-              aria-expanded={toolbarPanel === 'ai'}
-              onClick={() => setToolbarPanel(prev => (prev === 'ai' ? null : 'ai'))}
-            >
-              <Sparkles size={14} />
-              {t('Ask Dito')}
-              <ChevronDown size={12} className="opacity-60" />
-            </button>
-            <span className="dt-note-toolbar-sep" aria-hidden />
-            {(
-              [
-                ['strong', Bold, 'Bold'],
-                ['em', Italic, 'Italic'],
-                ['u', Underline, 'Underline'],
-                ['del', Strikethrough, 'Strikethrough'],
-                ['mark', Highlighter, 'Highlight'],
-                ['inline_code', Code, 'Inline Code'],
-                ['inline_math', Sigma, 'Inline formula'],
-              ] as const satisfies readonly [EditorFormatType, typeof Bold, string][]
-            ).map(([formatType, IconComponent, label]) => (
-              <Tooltip key={formatType} label={t(label)}>
-                <button
-                  type="button"
-                  aria-label={t(label)}
-                  aria-pressed={selectionInfo.formats.includes(formatType)}
-                  onClick={() => markTextRef.current?.format(formatType)}
-                >
-                  <IconComponent size={15} />
-                </button>
-              </Tooltip>
-            ))}
-            <Tooltip label={t('Clear')}>
-              <button
-                type="button"
-                aria-label={t('Clear')}
-                onClick={() => markTextRef.current?.format('clear')}
-              >
-                <RemoveFormatting size={15} />
-              </button>
-            </Tooltip>
-            <Tooltip label={t('Link')}>
-              <button
-                type="button"
-                aria-label={t('Link')}
-                aria-expanded={toolbarPanel === 'link'}
-                aria-pressed={selectionInfo.isLink}
-                onClick={() => {
-                  setLinkUrl(selectionInfo.linkHref || '')
-                  setLinkError('')
-                  setToolbarPanel(prev => (prev === 'link' ? null : 'link'))
-                }}
-              >
-                <LinkIcon size={15} />
-              </button>
-            </Tooltip>
-            {toolbarPanel === 'ai' && (
-              <div className="dt-note-toolbar-panel" role="menu">
-                {(
-                  [
-                    ['Rewrite', 'Rewrite the selected text; preserve the rest of the block', PenLine],
-                    ['Make shorter', 'Shorten the selected text', Minimize2],
-                    ['Make longer', 'Expand the selected text', Maximize2],
-                    ['Translate', 'Translate the selected text', Languages],
-                    ['Explain in a comment', 'Explain this passage in a comment', MessageSquare],
-                  ] as const
-                ).map(([label, prompt, IconComponent]) => (
-                  <button
-                    key={label}
-                    type="button"
-                    role="menuitem"
-                    onClick={() => openAskFromSelection(t(prompt))}
-                  >
-                    <IconComponent size={14} />
-                    {t(label)}
-                  </button>
-                ))}
-                <div className="dt-note-toolbar-divider" />
-                <button type="button" role="menuitem" onClick={() => openAskFromSelection('')}>
-                  <Sparkles size={14} />
-                  {t('Ask about the selection…')}
-                </button>
-              </div>
-            )}
-            {toolbarPanel === 'link' && (
-              <form
-                className="dt-note-link-form"
-                onSubmit={e => {
-                  e.preventDefault()
-                  if (!/^(https?:\/\/|mailto:|\/(?!\/)|#)/i.test(linkUrl.trim())) {
-                    setLinkError(t('Enter a valid link'))
-                    return
-                  }
-                  markTextRef.current?.setLink(linkUrl.trim())
-                  setToolbarPanel(null)
-                }}
-              >
-                <input
-                  autoFocus
-                  aria-label={t('Link URL')}
-                  placeholder={t('Paste a link…')}
-                  value={linkUrl}
-                  onChange={e => setLinkUrl(e.target.value)}
-                  onKeyDown={e => {
-                    if (e.key === 'Escape') setToolbarPanel(null)
-                  }}
-                />
-                <button type="submit">{t('Apply')}</button>
-                {linkError && <p role="alert">{linkError}</p>}
-              </form>
-            )}
-          </div>,
-          document.body
-        )}
 
       {menu &&
         menuCoords &&

@@ -6693,5 +6693,11 @@
   "Rename heading": "Rename heading",
   "Copy section": "Copy section",
   "Select section": "Select section",
-  "Ask Dito about section": "Ask Dito about section"
+  "Ask Dito about section": "Ask Dito about section",
+  "Unfold section": "Unfold section",
+  "Fold section": "Fold section",
+  "Live preview": "Live preview",
+  "Switch to live preview": "Switch to live preview",
+  "Switch to source code mode": "Switch to source code mode",
+  "{{count}} backlinks": "{{count}} backlinks"
 }

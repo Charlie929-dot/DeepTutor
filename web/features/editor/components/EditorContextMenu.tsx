@@ -10,6 +10,7 @@ import {
   CalendarDays,
   Check,
   CheckSquare,
+  ChevronDown,
   ChevronRight,
   ClipboardPaste,
   ClipboardType,
@@ -75,6 +76,7 @@ export interface EditorContextMenuSnapshot {
   activeBlockKind: EditorBlockAction
   linkInfo: LinkRangeInfo | null
   headingInfo: HeadingSectionInfo | null
+  isHeadingFolded?: boolean
   sectionText: string | null
   blockId: string | null
   cursorRect: DOMRect
@@ -100,6 +102,7 @@ interface EditorContextMenuProps {
   onRenameHeading: (info: HeadingSectionInfo) => void
   onCopySection: (info: HeadingSectionInfo) => void
   onSelectSection: (info: HeadingSectionInfo) => void
+  onToggleFoldSection?: (info: HeadingSectionInfo) => void
 }
 
 interface SubmenuItemDef {
@@ -160,6 +163,7 @@ function EditorContextMenuInner({
   onRenameHeading,
   onCopySection,
   onSelectSection,
+  onToggleFoldSection,
 }: Omit<EditorContextMenuProps, 'snapshot'> & { snapshot: EditorContextMenuSnapshot }) {
   const { t } = useTranslation()
   const menuRef = useRef<HTMLDivElement>(null)
@@ -1000,6 +1004,30 @@ function EditorContextMenuInner({
         {snapshot.headingInfo && (
           <>
             <div className="dt-editor-ctxmenu-divider" />
+            {onToggleFoldSection &&
+              snapshot.headingInfo.sectionTo > snapshot.headingInfo.lineTo && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="dt-editor-ctxmenu-item"
+                  onMouseEnter={() => setOpenSubmenu(null)}
+                  onClick={() => {
+                    onToggleFoldSection(snapshot.headingInfo!)
+                    onClose()
+                  }}
+                >
+                  <span className="dt-editor-ctxmenu-item-icon">
+                    {snapshot.isHeadingFolded ? (
+                      <ChevronRight size={15} />
+                    ) : (
+                      <ChevronDown size={15} />
+                    )}
+                  </span>
+                  <span className="dt-editor-ctxmenu-item-label">
+                    {t(snapshot.isHeadingFolded ? 'Unfold section' : 'Fold section')}
+                  </span>
+                </button>
+              )}
             {!snapshot.readOnly && (
               <button
                 type="button"

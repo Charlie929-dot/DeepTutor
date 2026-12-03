@@ -20,7 +20,15 @@ import { json } from '@codemirror/lang-json'
 import { javascript } from '@codemirror/lang-javascript'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { python } from '@codemirror/lang-python'
-import { LanguageDescription } from '@codemirror/language'
+import {
+  codeFolding,
+  foldEffect,
+  foldedRanges,
+  foldGutter,
+  foldKeymap,
+  LanguageDescription,
+  unfoldEffect,
+} from '@codemirror/language'
 import { Compartment, EditorSelection, EditorState } from '@codemirror/state'
 import {
   EditorView,
@@ -31,7 +39,6 @@ import {
   placeholder as cmPlaceholder,
 } from '@codemirror/view'
 import type { NoteBlock } from '@/lib/notes-api'
-import { blockPreview } from '../../notes/model/blocks'
 import { safeNoteUrl } from '../../notes/model/urls'
 import {
   blockTrackerField,
@@ -66,6 +73,7 @@ import {
 import {
   livePreviewBlockField,
   livePreviewInlinePlugin,
+  markdownFoldService,
   mouseSelectingField,
   mouseSelectionTracker,
   setMouseSelectingEffect,
@@ -95,6 +103,8 @@ import { SourceModeHeader } from './SourceModeHeader'
 export type {
   DeepTutorPortalSlot,
   EditorBlockAction,
+  EditorContextMenuContext,
+  EditorContextMenuExtras,
   EditorFormatType,
   EditorMode,
   EditorSelectionInfo,
@@ -727,36 +737,6 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
               return true
             }
           }
-          if (
-            !readOnly &&
-            !isSourceModeRef.current &&
-            event.key === ' ' &&
-            !event.shiftKey &&
-            !event.ctrlKey &&
-            !event.altKey &&
-            !event.metaKey
-          ) {
-            const sel = view.state.selection.main
-            const line = view.state.doc.lineAt(sel.head)
-            if (sel.empty && line.text === '') {
-              event.preventDefault()
-              event.stopPropagation()
-              const activeId = getBlockIdAtPos(view.state, sel.head)
-              const idx = activeId
-                ? blocksRef.current.findIndex(b => b.id === activeId)
-                : 0
-              const before = blocksRef.current
-                .slice(0, Math.max(0, idx))
-                .map(b => blockPreview(b))
-                .join('\n\n')
-              callbacksRef.current.onRequestAsk?.({
-                blockId: activeId,
-                anchorRect: getCaretRect(view, sel.head),
-                before,
-              })
-              return true
-            }
-          }
           return false
         },
         click(event, view) {
@@ -810,6 +790,16 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
           const sectionText = headingInfo
             ? currentState.doc.sliceString(headingInfo.sectionFrom, headingInfo.sectionTo)
             : null
+          let isHeadingFolded = false
+          if (headingInfo && headingInfo.sectionTo > headingInfo.lineTo) {
+            const folded = foldedRanges(currentState)
+            folded.between(headingInfo.lineTo, headingInfo.sectionTo, (from, to) => {
+              if (from <= headingInfo.lineTo && to >= headingInfo.sectionTo) {
+                isHeadingFolded = true
+                return false
+              }
+            })
+          }
 
           setContextMenu({
             x: event.clientX,
@@ -821,6 +811,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
             activeBlockKind: getActiveBlockKind(currentState, finalSel.head),
             linkInfo: getLinkAtPos(currentState, finalSel.head),
             headingInfo,
+            isHeadingFolded,
             sectionText,
             blockId: getBlockIdAtPos(currentState, finalSel.head),
             cursorRect: getCaretRect(view, finalSel.head),
@@ -875,8 +866,29 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
           blockTrackerField,
           deepTutorBlocksField,
           searchExtension(),
+          ...(modeRef.current !== 'compact'
+            ? [
+                markdownFoldService,
+                codeFolding({ placeholderText: '···' }),
+                foldGutter({
+                  markerDOM(open) {
+                    const marker = document.createElement('span')
+                    marker.className = `cm-dt-fold-chevron${open ? '' : ' is-folded'}`
+                    marker.setAttribute('aria-hidden', 'true')
+                    marker.textContent = open ? '▾' : '▸'
+                    return marker
+                  },
+                }),
+              ]
+            : []),
           createMarkdownKeymap(),
-          keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
+          keymap.of([
+            ...closeBracketsKeymap,
+            ...foldKeymap,
+            ...defaultKeymap,
+            ...historyKeymap,
+            indentWithTab,
+          ]),
           livePreviewCompartmentRef.current.of(
             isSourceModeRef.current
               ? [lineNumbers()]
@@ -1262,6 +1274,24 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
               view.dispatch({
                 selection: EditorSelection.range(info.sectionFrom, info.sectionTo),
                 scrollIntoView: true,
+              })
+              view.focus()
+            }}
+            onToggleFoldSection={(info: HeadingSectionInfo) => {
+              const view = viewRef.current
+              if (!view || info.sectionTo <= info.lineTo) return
+              let currentlyFolded = false
+              foldedRanges(view.state).between(info.lineTo, info.sectionTo, (from, to) => {
+                if (from <= info.lineTo && to >= info.sectionTo) {
+                  currentlyFolded = true
+                  return false
+                }
+              })
+              view.dispatch({
+                effects: (currentlyFolded ? unfoldEffect : foldEffect).of({
+                  from: info.lineTo,
+                  to: info.sectionTo,
+                }),
               })
               view.focus()
             }}

@@ -1,3 +1,5 @@
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
+import { foldService } from '@codemirror/language'
 import { createRef } from 'react'
 import { EditorSelection, EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
@@ -10,6 +12,7 @@ import {
 import {
   livePreviewBlockField,
   livePreviewInlinePlugin,
+  markdownFoldService,
   mouseSelectingField,
   setMouseSelectingEffect,
 } from '@/features/editor/cm/live-preview'
@@ -144,6 +147,11 @@ describe('NoteTopBar writing mode toggles', () => {
     fireEvent.click(screen.getByRole('button', { name: 'More page actions' }))
     fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Typewriter mode' }))
     expect(onToggleTypewriterMode).toHaveBeenCalledOnce()
+
+    const directToggle = screen.getByRole('button', { name: 'Switch to live preview' })
+    expect(directToggle).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(directToggle)
+    expect(onToggleSourceMode).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -469,6 +477,16 @@ describe('CodeMirror 6 MarkdownEditor Live Preview & Portals', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: /Bold/ }))
     expect(ref.current?.getMarkdown()).toContain('# **Tracking**')
 
+    // Re-open context menu on heading and trigger Fold / Unfold section
+    fireEvent.contextMenu(content, { clientX: 100, clientY: 120 })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Fold section' }))
+    expect(container.querySelector('.cm-foldPlaceholder')).toBeTruthy()
+
+    fireEvent.contextMenu(content, { clientX: 100, clientY: 120 })
+    expect(screen.getByRole('menuitem', { name: 'Unfold section' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Unfold section' }))
+    expect(container.querySelector('.cm-foldPlaceholder')).toBeNull()
+
     // Re-open context menu on heading and trigger Ask Dito about section
     fireEvent.contextMenu(content, { clientX: 100, clientY: 120 })
     fireEvent.click(screen.getByRole('menuitem', { name: 'Ask Dito about section' }))
@@ -478,6 +496,42 @@ describe('CodeMirror 6 MarkdownEditor Live Preview & Portals', () => {
         sectionText: '# **Tracking**\n\nBody text',
       })
     )
+  })
+
+  it('dims revealed Markdown syntax tokens, folds heading sections, and does not hijack Spacebar on blank lines', () => {
+    const onRequestAsk = vi.fn()
+    const md = ['# Tracking', '', 'Paragraph **bold**', '', '```ts', 'const x = 1', '```'].join(
+      '\n'
+    )
+    const { container } = render(
+      <MarkdownEditor mode="notebook" value={md} onRequestAsk={onRequestAsk} />
+    )
+
+    // Cursor is at pos 0 (# Tracking) -> HeaderMark `#` is dimmed with `.cm-dt-syntax`
+    const syntaxTokens = Array.from(container.querySelectorAll('.cm-dt-syntax')).map(
+      el => el.textContent
+    )
+    expect(syntaxTokens).toContain('#')
+
+    // Pressing Spacebar on an empty line never calls onRequestAsk
+    const content = container.querySelector('.cm-content') as HTMLElement
+    fireEvent.keyDown(content, { key: ' ' })
+    expect(onRequestAsk).not.toHaveBeenCalled()
+
+    // Verify markdownFoldService computes ranges for heading sections & code blocks
+    const state = EditorState.create({
+      doc: md,
+      extensions: [markdown({ base: markdownLanguage }), markdownFoldService],
+    })
+    const services = state.facet(foldService)
+    const h1Fold = services.map(fn => fn(state, 0, state.doc.line(1).to)).find(Boolean)
+    expect(h1Fold).toEqual({ from: state.doc.line(1).to, to: state.doc.length })
+
+    const codeStartLine = state.doc.line(5)
+    const codeFold = services
+      .map(fn => fn(state, codeStartLine.from, codeStartLine.to))
+      .find(Boolean)
+    expect(codeFold).toEqual({ from: codeStartLine.to, to: state.doc.length })
   })
 })
 

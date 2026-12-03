@@ -6693,5 +6693,11 @@
   "Rename heading": "重命名当前小标题",
   "Copy section": "复制当前章节",
   "Select section": "选中当前章节",
-  "Ask Dito about section": "向 Dito 提问本章节"
+  "Ask Dito about section": "向 Dito 提问本章节",
+  "Unfold section": "展开当前章节",
+  "Fold section": "折叠当前章节",
+  "Live preview": "实时预览",
+  "Switch to live preview": "切换到实时预览",
+  "Switch to source code mode": "切换到源码模式",
+  "{{count}} backlinks": "{{count}} 条反向链接"
 }

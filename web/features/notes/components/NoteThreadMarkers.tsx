@@ -15,9 +15,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
-import { Sparkles, Trash2 } from 'lucide-react'
+import { Trash2 } from 'lucide-react'
 import type { NoteThreadView } from '../model/threads'
-import { closestNoteBlockId, findNoteBlockElement } from '../model/block-dom'
+import { findNoteBlockElement } from '../model/block-dom'
 import { relativeTime } from '../model/threads'
 
 type Placement = { blockId: string; top: number }
@@ -47,7 +47,6 @@ export default function NoteThreadMarkers({
   interactive,
   onOpen,
   onDelete,
-  onAsk,
 }: {
   /** Anything that reports document changes; the measured layout follows them. */
   editor: { onChange: (callback: () => void) => (() => void) | void }
@@ -60,10 +59,9 @@ export default function NoteThreadMarkers({
   interactive: boolean
   onOpen: (sessionId: string) => void
   onDelete: (sessionId: string) => Promise<void>
-  onAsk: (blockId: string) => void
+  onAsk?: (blockId: string) => void
 }) {
   const [placements, setPlacements] = useState<Placement[]>([])
-  const [hoverBlock, setHoverBlock] = useState<{ blockId: string; top: number } | null>(null)
   const frame = useRef(0)
   const blockIds = [...new Set(threads.map(t => t.block_id))]
   const key = blockIds.join('|')
@@ -106,33 +104,6 @@ export default function NoteThreadMarkers({
     }
   }, [container, editor, measure])
 
-  // A faint "ask here" orb follows the pointer down lines with no thread yet.
-  useEffect(() => {
-    if (!container || !interactive) return
-    const move = (event: PointerEvent) => {
-      const target = event.target as HTMLElement
-      if (target.closest('.dt-note-orbs, .dt-note-ask-orb')) return
-      // The innermost block under the pointer is the line it means.
-      const blockId = closestNoteBlockId(target)
-      if (!blockId) return
-      const top = blockLineCenter(container, blockId)
-      setHoverBlock(current =>
-        top === null
-          ? null
-          : current?.blockId === blockId && current.top === top
-            ? current
-            : { blockId, top }
-      )
-    }
-    const leave = () => setHoverBlock(null)
-    container.addEventListener('pointermove', move)
-    container.addEventListener('pointerleave', leave)
-    return () => {
-      container.removeEventListener('pointermove', move)
-      container.removeEventListener('pointerleave', leave)
-    }
-  }, [container, interactive])
-
   if (!container) return null
   const byBlock = new Map<string, NoteThreadView[]>()
   for (const thread of threads) {
@@ -140,10 +111,8 @@ export default function NoteThreadMarkers({
     list.push(thread)
     byBlock.set(thread.block_id, list)
   }
-  const showAsk =
-    hoverBlock && !byBlock.has(hoverBlock.blockId) && hoverBlock.blockId !== activeBlockId
   return (
-    <div className="dt-note-thread-layer" aria-hidden={!placements.length && !showAsk}>
+    <div className="dt-note-thread-layer" aria-hidden={!placements.length}>
       {placements.map(({ blockId, top }) => (
         <OrbStack
           key={blockId}
@@ -156,25 +125,7 @@ export default function NoteThreadMarkers({
           onDelete={onDelete}
         />
       ))}
-      {showAsk && interactive && (
-        <AskOrb top={hoverBlock.top} onAsk={() => onAsk(hoverBlock.blockId)} />
-      )}
     </div>
-  )
-}
-
-function AskOrb({ top, onAsk }: { top: number; onAsk: () => void }) {
-  const { t } = useTranslation()
-  return (
-    <button
-      className="dt-note-ask-orb"
-      style={{ top }}
-      aria-label={t('Ask Dito about this line')}
-      onMouseDown={e => e.preventDefault()}
-      onClick={onAsk}
-    >
-      <Sparkles size={12} strokeWidth={1.9} />
-    </button>
   )
 }
 
