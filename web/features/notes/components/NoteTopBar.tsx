@@ -4,17 +4,21 @@ import { useState, type MouseEvent } from 'react'
 import Link from 'next/link'
 import { useTranslation } from 'react-i18next'
 import {
+  AlignVerticalJustifyCenter,
   ArrowLeft,
   Bookmark,
   Check,
   ChevronRight,
+  Code2,
   CornerUpRight,
   FileDown,
   FileText,
+  Focus,
   MoreHorizontal,
   PanelLeft,
   Pin,
   PinOff,
+  Search,
   Sparkles,
 } from 'lucide-react'
 import Tooltip from '@/shared/ui/Tooltip'
@@ -55,8 +59,15 @@ export default function NoteTopBar({
   embedded,
   treeOpen,
   companionOpen,
+  focusMode = false,
+  typewriterMode = false,
+  sourceMode = false,
   onToggleTree,
   onToggleCompanion,
+  onToggleFocusMode,
+  onToggleTypewriterMode,
+  onToggleSourceMode,
+  onOpenSearch,
   onNavigate,
   onOpenPage,
   onCreatePage,
@@ -72,8 +83,15 @@ export default function NoteTopBar({
   embedded: boolean
   treeOpen: boolean
   companionOpen: boolean
+  focusMode?: boolean
+  typewriterMode?: boolean
+  sourceMode?: boolean
   onToggleTree: () => void
   onToggleCompanion: () => void
+  onToggleFocusMode?: () => void
+  onToggleTypewriterMode?: () => void
+  onToggleSourceMode?: () => void
+  onOpenSearch?: () => void
   onNavigate: (event: MouseEvent<HTMLAnchorElement>, id: string) => void
   /** Opens another page from the page switcher, saving this one first. */
   onOpenPage: (id: string) => void
@@ -288,6 +306,71 @@ export default function NoteTopBar({
                   <Bookmark size={14} />
                   {t('Insert favorite')}
                 </button>
+                {(onOpenSearch || onToggleSourceMode || onToggleFocusMode || onToggleTypewriterMode) && (
+                  <>
+                    <div className="dt-menu-divider" />
+                    {onOpenSearch && (
+                      <button
+                        role="menuitem"
+                        className="dt-menu-item"
+                        aria-keyshortcuts="Control+F"
+                        onClick={() => {
+                          setOpen(false)
+                          onOpenSearch()
+                        }}
+                      >
+                        <Search size={14} />
+                        <span className="flex-1">{t('Find and replace')}</span>
+                      </button>
+                    )}
+                    {onToggleSourceMode && (
+                      <button
+                        role="menuitemcheckbox"
+                        aria-checked={sourceMode}
+                        aria-keyshortcuts="Control+Slash"
+                        className="dt-menu-item"
+                        onClick={() => {
+                          setOpen(false)
+                          onToggleSourceMode()
+                        }}
+                      >
+                        <Code2 size={14} />
+                        <span className="flex-1">{t('Source code mode')}</span>
+                        {sourceMode && <Check size={14} />}
+                      </button>
+                    )}
+                    {onToggleFocusMode && (
+                      <button
+                        role="menuitemcheckbox"
+                        aria-checked={focusMode}
+                        className="dt-menu-item"
+                        onClick={() => {
+                          setOpen(false)
+                          onToggleFocusMode()
+                        }}
+                      >
+                        <Focus size={14} />
+                        <span className="flex-1">{t('Focus mode')}</span>
+                        {focusMode && <Check size={14} />}
+                      </button>
+                    )}
+                    {onToggleTypewriterMode && (
+                      <button
+                        role="menuitemcheckbox"
+                        aria-checked={typewriterMode}
+                        className="dt-menu-item"
+                        onClick={() => {
+                          setOpen(false)
+                          onToggleTypewriterMode()
+                        }}
+                      >
+                        <AlignVerticalJustifyCenter size={14} />
+                        <span className="flex-1">{t('Typewriter mode')}</span>
+                        {typewriterMode && <Check size={14} />}
+                      </button>
+                    )}
+                  </>
+                )}
                 <div className="dt-menu-divider" />
                 <button
                   role="menuitem"

@@ -17,26 +17,25 @@ import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { Sparkles, Trash2 } from 'lucide-react'
 import type { NoteThreadView } from '../model/threads'
+import { closestNoteBlockId, findNoteBlockElement } from '../model/block-dom'
 import { relativeTime } from '../model/threads'
 
 type Placement = { blockId: string; top: number }
 
 /** Where a block's first line sits, relative to the editor container. */
 export function blockLineCenter(container: HTMLElement, blockId: string): number | null {
-  const outer = container.querySelector<HTMLElement>(
-    `.bn-block-outer[data-id="${CSS.escape(blockId)}"]`
-  )
-  const content = outer?.querySelector<HTMLElement>('.bn-block-content')
-  if (!content) return null
-  const inline = content.querySelector<HTMLElement>('.bn-inline-content')
+  const outer = findNoteBlockElement(container, blockId)
+  if (!outer) return null
   const base = container.getBoundingClientRect().top
-  if (inline) {
-    const style = getComputedStyle(inline)
-    const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5
-    return inline.getBoundingClientRect().top - base + line / 2
+  if (
+    outer.classList.contains('dt-note-rich-card') ||
+    outer.classList.contains('cm-dt-rich-block')
+  ) {
+    return outer.getBoundingClientRect().top - base + 22
   }
-  // Cards (learning, files, embeds) have no text line: align with their header.
-  return content.getBoundingClientRect().top - base + 22
+  const style = getComputedStyle(outer)
+  const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5
+  return outer.getBoundingClientRect().top - base + line / 2
 }
 
 export default function NoteThreadMarkers({
@@ -114,7 +113,7 @@ export default function NoteThreadMarkers({
       const target = event.target as HTMLElement
       if (target.closest('.dt-note-orbs, .dt-note-ask-orb')) return
       // The innermost block under the pointer is the line it means.
-      const blockId = target.closest<HTMLElement>('.bn-block-outer')?.dataset.id
+      const blockId = closestNoteBlockId(target)
       if (!blockId) return
       const top = blockLineCenter(container, blockId)
       setHoverBlock(current =>
