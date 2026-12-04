@@ -100,6 +100,14 @@ export interface MarkdownEditorHandle {
     payloadOrBlock: NoteBlock | Record<string, unknown>,
     source?: 'user' | 'api'
   ) => boolean
+  insertMarkdownAtBlock: (
+    anchorBlockId: string | null,
+    snippet: string,
+    mode?: 'after' | 'replaceSlash' | 'atCursor'
+  ) => boolean
+  replaceDeepTutorBlockWithMarkdown: (blockId: string, markdownSnippet: string) => boolean
+  removeBlock: (blockId: string) => boolean
+  moveBlock: (blockId: string, direction: 'up' | 'down') => boolean
   getDeepTutorBlocks: () => DeepTutorPortalSlot[]
   openSearch: (withReplace?: boolean) => void
   closeSearch: () => void

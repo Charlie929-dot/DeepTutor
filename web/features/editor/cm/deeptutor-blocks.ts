@@ -1,6 +1,7 @@
-import { RangeSet, StateEffect, StateField, type EditorState } from '@codemirror/state'
+import { EditorSelection, RangeSet, StateEffect, StateField, type EditorState } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType } from '@codemirror/view'
 import type { NoteBlock } from '@/lib/notes-api'
+import { blockTrackerField, getSpanForBlockId } from './block-tracker'
 import {
   DEEPTUTOR_BLOCK_FENCE_LANG,
   parseDeepTutorBlockJson,
@@ -235,4 +236,185 @@ export function updateDeepTutorBlockInView(
 
 export function isDeepTutorFenceLine(text: string): boolean {
   return new RegExp(`^\\s*(\`{3,}|~{3,})\\s*${DEEPTUTOR_BLOCK_FENCE_LANG}\\s*$`).test(text)
+}
+
+export function insertMarkdownAtBlockInView(
+  view: EditorView,
+  anchorBlockId: string | null,
+  snippet: string,
+  mode: 'after' | 'replaceSlash' | 'atCursor' = 'after'
+): boolean {
+  if (view.state.readOnly) return false
+  const doc = view.state.doc
+
+  const replaceLineWithPadding = (lineNo: number): boolean => {
+    const line = doc.line(lineNo)
+    const needsLeadingBlank =
+      lineNo > 1 && doc.line(lineNo - 1).text.trim().length > 0
+    const needsTrailingBlank =
+      lineNo < doc.lines && doc.line(lineNo + 1).text.trim().length > 0
+    const prefix = needsLeadingBlank ? '\n' : ''
+    const suffix = needsTrailingBlank ? '\n' : ''
+    const insert = `${prefix}${snippet}${suffix}`
+    view.dispatch({
+      changes: { from: line.from, to: line.to, insert },
+      selection: EditorSelection.cursor(line.from + prefix.length + snippet.length),
+      scrollIntoView: true,
+    })
+    return true
+  }
+
+  if (mode === 'replaceSlash') {
+    const head = view.state.selection.main.head
+    const line = doc.lineAt(head)
+    if (/^[/、]\S*$/.test(line.text)) {
+      return replaceLineWithPadding(line.number)
+    }
+    return insertMarkdownAtBlockInView(view, anchorBlockId, snippet, 'atCursor')
+  }
+
+  if (mode === 'atCursor') {
+    const head = view.state.selection.main.head
+    const line = doc.lineAt(head)
+    if (!line.text.trim() || /^[/、]\S*$/.test(line.text)) {
+      return replaceLineWithPadding(line.number)
+    }
+    const insert = `\n\n${snippet}`
+    view.dispatch({
+      changes: { from: line.to, to: line.to, insert },
+      selection: EditorSelection.cursor(line.to + insert.length),
+      scrollIntoView: true,
+    })
+    return true
+  }
+
+  const span = anchorBlockId ? getSpanForBlockId(view.state, anchorBlockId) : null
+  if (span) {
+    const endLine = doc.line(Math.max(1, Math.min(doc.lines, span.toLine)))
+    const insert = `\n\n${snippet}`
+    view.dispatch({
+      changes: { from: endLine.to, to: endLine.to, insert },
+      selection: EditorSelection.cursor(endLine.to + insert.length),
+      scrollIntoView: true,
+    })
+    return true
+  }
+
+  if (!doc.toString().trim()) {
+    view.dispatch({
+      changes: { from: 0, to: doc.length, insert: snippet },
+      selection: EditorSelection.cursor(snippet.length),
+      scrollIntoView: true,
+    })
+    return true
+  }
+
+  const insert = `\n\n${snippet}`
+  const endPos = doc.length
+  view.dispatch({
+    changes: { from: endPos, to: endPos, insert },
+    selection: EditorSelection.cursor(endPos + insert.length),
+    scrollIntoView: true,
+  })
+  return true
+}
+
+export function replaceDeepTutorBlockWithMarkdownInView(
+  view: EditorView,
+  blockId: string,
+  markdownSnippet: string
+): boolean {
+  if (view.state.readOnly) return false
+  const field = view.state.field(deepTutorBlocksField, false)
+  const target = field?.entries.find(entry => entry.blockId === blockId)
+  if (!target) return false
+  view.dispatch({
+    changes: { from: target.from, to: target.to, insert: markdownSnippet },
+    selection: EditorSelection.cursor(target.from + markdownSnippet.length),
+    scrollIntoView: true,
+  })
+  return true
+}
+
+export function removeBlockInView(view: EditorView, blockId: string): boolean {
+  if (view.state.readOnly) return false
+  const doc = view.state.doc
+  const field = view.state.field(deepTutorBlocksField, false)
+  const entry = field?.entries.find(item => item.blockId === blockId)
+  const span = entry ? null : getSpanForBlockId(view.state, blockId)
+  if (!entry && !span) return false
+
+  const fromLine = entry ? doc.lineAt(entry.from).number : span!.fromLine
+  const toLine = entry ? doc.lineAt(entry.to).number : span!.toLine
+
+  let from = doc.line(Math.max(1, Math.min(doc.lines, fromLine))).from
+  let to = doc.line(Math.max(1, Math.min(doc.lines, toLine))).to
+
+  if (from === 0) {
+    if (to < doc.length && doc.sliceString(to, to + 1) === '\n') {
+      to += 1
+      if (to < doc.length && doc.sliceString(to, to + 1) === '\n') {
+        to += 1
+      }
+    }
+  } else if (to < doc.length && doc.sliceString(to, to + 1) === '\n') {
+    to += 1
+    if (
+      to < doc.length &&
+      doc.sliceString(to, to + 1) === '\n' &&
+      fromLine > 1 &&
+      !doc.line(fromLine - 1).text.trim()
+    ) {
+      to += 1
+    }
+  } else {
+    if (from > 0 && doc.sliceString(from - 1, from) === '\n') {
+      from -= 1
+      if (from > 0 && doc.sliceString(from - 1, from) === '\n') {
+        from -= 1
+      }
+    }
+  }
+
+  view.dispatch({
+    changes: { from, to, insert: '' },
+    selection: EditorSelection.cursor(Math.max(0, from)),
+  })
+  return true
+}
+
+export function moveBlockInView(
+  view: EditorView,
+  blockId: string,
+  direction: 'up' | 'down'
+): boolean {
+  if (view.state.readOnly) return false
+  const track = view.state.field(blockTrackerField, false)
+  if (!track || track.spans.length < 2) return false
+  const idx = track.spans.findIndex(span => span.block.id === blockId)
+  if (idx < 0) return false
+  const targetIdx = direction === 'up' ? idx - 1 : idx + 1
+  if (targetIdx < 0 || targetIdx >= track.spans.length) return false
+
+  const first = track.spans[Math.min(idx, targetIdx)]
+  const second = track.spans[Math.max(idx, targetIdx)]
+  const doc = view.state.doc
+  const firstFrom = doc.line(first.fromLine).from
+  const firstTo = doc.line(first.toLine).to
+  const secondFrom = doc.line(second.fromLine).from
+  const secondTo = doc.line(second.toLine).to
+
+  const firstText = doc.sliceString(firstFrom, firstTo)
+  const middle = doc.sliceString(firstTo, secondFrom)
+  const secondText = doc.sliceString(secondFrom, secondTo)
+  const replacement = `${secondText}${middle}${firstText}`
+  const nextCursor =
+    direction === 'up' ? firstFrom : firstFrom + secondText.length + middle.length
+
+  view.dispatch({
+    changes: { from: firstFrom, to: secondTo, insert: replacement },
+    selection: EditorSelection.cursor(nextCursor),
+    scrollIntoView: true,
+  })
+  return true
 }

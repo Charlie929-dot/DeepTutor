@@ -132,7 +132,11 @@ export class MathWidget extends WidgetType {
       el.textContent = this.displayMode ? `$$\n${this.formula}\n$$` : `$${this.formula}$`
     }
     attachWidgetClickToEdit(el, view, this.editPos)
-    return el
+    if (!this.displayMode) return el
+    const outer = document.createElement('div')
+    outer.className = 'cm-dt-block-widget-wrap'
+    outer.appendChild(el)
+    return outer
   }
 
   override ignoreEvent(): boolean {
@@ -144,7 +148,8 @@ export class ImageWidget extends WidgetType {
   constructor(
     readonly alt: string,
     readonly url: string,
-    readonly editPos: number
+    readonly editPos: number,
+    readonly inline = false
   ) {
     super()
   }
@@ -153,44 +158,49 @@ export class ImageWidget extends WidgetType {
     return (
       other.alt === this.alt &&
       other.url === this.url &&
-      other.editPos === this.editPos
+      other.editPos === this.editPos &&
+      other.inline === this.inline
     )
   }
 
   override toDOM(view: EditorView): HTMLElement {
     const safe = safeNoteUrl(this.url)
-    const figure = document.createElement('figure')
-    figure.className = 'cm-dt-image-block'
+    const root = document.createElement(this.inline ? 'span' : 'figure')
+    root.className = this.inline ? 'cm-dt-image-inline' : 'cm-dt-image-block'
 
     if (safe) {
       const img = document.createElement('img')
       img.src = safe
       img.alt = this.alt || ''
       img.loading = 'lazy'
+      img.addEventListener('load', () => {
+        if (img.isConnected) view.requestMeasure()
+      })
       img.addEventListener('error', () => {
         img.style.display = 'none'
-        const fallback = document.createElement('div')
+        const fallback = document.createElement(this.inline ? 'span' : 'div')
         fallback.className = 'cm-dt-image-error'
         fallback.textContent = this.alt || this.url
-        figure.appendChild(fallback)
+        root.appendChild(fallback)
+        if (root.isConnected) view.requestMeasure()
       })
-      figure.appendChild(img)
+      root.appendChild(img)
     } else {
-      const fallback = document.createElement('div')
+      const fallback = document.createElement(this.inline ? 'span' : 'div')
       fallback.className = 'cm-dt-image-error'
       fallback.textContent = this.alt || this.url
-      figure.appendChild(fallback)
+      root.appendChild(fallback)
     }
 
-    if (this.alt) {
+    if (!this.inline && this.alt) {
       const caption = document.createElement('figcaption')
       caption.textContent = this.alt
-      figure.appendChild(caption)
+      root.appendChild(caption)
     }
 
-    attachWidgetClickToEdit(figure, view, this.editPos)
+    attachWidgetClickToEdit(root, view, this.editPos)
 
-    return figure
+    return root
   }
 
   override ignoreEvent(): boolean {
@@ -295,6 +305,7 @@ export class MermaidWidget extends WidgetType {
           mermaidSvgCache.set(this.code, svg)
           if (canvas.isConnected) {
             canvas.innerHTML = svg
+            view.requestMeasure()
           }
         })
         .catch(() => {
@@ -306,7 +317,10 @@ export class MermaidWidget extends WidgetType {
 
     attachWidgetClickToEdit(wrap, view, this.editPos)
 
-    return wrap
+    const outer = document.createElement('div')
+    outer.className = 'cm-dt-block-widget-wrap cm-dt-block-widget-wrap--lg'
+    outer.appendChild(wrap)
+    return outer
   }
 
   override ignoreEvent(): boolean {
@@ -463,7 +477,72 @@ export class CalloutWidget extends WidgetType {
     }
 
     attachWidgetClickToEdit(card, view, this.editPos)
-    return card
+    const outer = document.createElement('div')
+    outer.className = 'cm-dt-block-widget-wrap cm-dt-block-widget-wrap--lg'
+    outer.appendChild(card)
+    return outer
+  }
+
+  override ignoreEvent(): boolean {
+    return true
+  }
+}
+
+export class CodeBlockToolbarWidget extends WidgetType {
+  constructor(
+    readonly language: string,
+    readonly code: string
+  ) {
+    super()
+  }
+
+  override eq(other: CodeBlockToolbarWidget): boolean {
+    return other.language === this.language && other.code === this.code
+  }
+
+  override toDOM(): HTMLElement {
+    const wrap = document.createElement('span')
+    wrap.className = 'cm-dt-code-toolbar'
+    wrap.setAttribute('contenteditable', 'false')
+
+    const cleanLang = this.language.trim()
+    if (cleanLang) {
+      const langEl = document.createElement('span')
+      langEl.className = 'cm-dt-code-lang'
+      langEl.textContent = cleanLang
+      wrap.appendChild(langEl)
+    }
+
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'cm-dt-code-copy'
+    btn.setAttribute('aria-label', 'Copy code')
+    btn.textContent = 'Copy'
+    let resetTimer: number | null = null
+
+    btn.addEventListener('mousedown', event => {
+      event.preventDefault()
+      event.stopPropagation()
+    })
+
+    btn.addEventListener('click', event => {
+      event.preventDefault()
+      event.stopPropagation()
+      void navigator.clipboard?.writeText(this.code).catch(() => {})
+      btn.textContent = 'Copied'
+      btn.classList.add('is-copied')
+      if (resetTimer !== null) window.clearTimeout(resetTimer)
+      resetTimer = window.setTimeout(() => {
+        if (btn.isConnected) {
+          btn.textContent = 'Copy'
+          btn.classList.remove('is-copied')
+        }
+        resetTimer = null
+      }, 1500)
+    })
+
+    wrap.appendChild(btn)
+    return wrap
   }
 
   override ignoreEvent(): boolean {

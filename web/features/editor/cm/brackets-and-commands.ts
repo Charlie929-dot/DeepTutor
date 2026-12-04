@@ -1,6 +1,17 @@
-import { markdownKeymap } from '@codemirror/lang-markdown'
+import {
+  deleteMarkupBackward,
+  insertNewlineContinueMarkupCommand,
+} from '@codemirror/lang-markdown'
 import { syntaxTree } from '@codemirror/language'
-import { EditorSelection, type EditorState, type Extension } from '@codemirror/state'
+import {
+  EditorSelection,
+  RangeSet,
+  RangeValue,
+  StateEffect,
+  StateField,
+  type EditorState,
+  type Extension,
+} from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { getBlockIdAtPos } from './block-tracker'
 import type {
@@ -20,46 +31,292 @@ const WRAP_PAIRS: Record<string, [string, string]> = {
   _: ['_', '_'],
   '~': ['~', '~'],
   $: ['$', '$'],
+  '=': ['=', '='],
+}
+
+const OPEN_CLOSE_BRACKETS: Record<string, string> = {
+  '(': ')',
+  '[': ']',
+  '{': '}',
+}
+const QUOTE_PAIRS = new Set(['"', "'"])
+const SINGLE_MD_PAIRS = new Set(['*', '_', '$'])
+const DOUBLE_MD_PAIRS = new Set(['~', '='])
+const OPEN_BEFORE_CHARS = new Set([')', ']', '}', ':', ';', '>'])
+
+class ClosePairMarker extends RangeValue {
+  override startSide = 1
+  override endSide = -1
+}
+const closePairMarker = new ClosePairMarker()
+
+const setClosePairEffect = StateEffect.define<{
+  from: number
+  to: number
+  replaceOverlap?: boolean
+}>({
+  map: (val, change) => ({
+    from: change.mapPos(val.from, 1),
+    to: change.mapPos(val.to, -1),
+    replaceOverlap: val.replaceOverlap,
+  }),
+})
+
+const closePairState = StateField.define<RangeSet<ClosePairMarker>>({
+  create: () => RangeSet.empty,
+  update(set, tr) {
+    let next = set.map(tr.changes)
+    for (const effect of tr.effects) {
+      if (effect.is(setClosePairEffect) && effect.value.from < effect.value.to) {
+        const { from, to, replaceOverlap } = effect.value
+        next = next.update({
+          ...(replaceOverlap
+            ? { filter: (rFrom, rTo) => rTo <= from || rFrom >= to }
+            : {}),
+          add: [closePairMarker.range(from, to)],
+        })
+      }
+    }
+    if (tr.selection && next.size > 0) {
+      const maxHead = Math.max(...tr.selection.ranges.map(r => r.head))
+      next = next.update({
+        filter: (from, to) => maxHead <= to && from < to,
+      })
+    }
+    return next
+  },
+})
+
+function getTrackedClose(
+  state: EditorState,
+  pos: number,
+  char: string
+): { from: number; to: number } | null {
+  if (pos >= state.doc.length) return null
+  if (state.doc.sliceString(pos, pos + 1) !== char) return null
+  let hit: { from: number; to: number } | null = null
+  state.field(closePairState).between(pos, pos + 1, (from, to) => {
+    if (pos >= from && pos < to) {
+      hit = { from, to }
+    }
+  })
+  return hit
+}
+
+function isEscapedAt(doc: EditorState['doc'], pos: number): boolean {
+  let slashes = 0
+  let cursor = pos
+  while (cursor > 0 && doc.sliceString(cursor - 1, cursor) === '\\') {
+    slashes += 1
+    cursor -= 1
+  }
+  return slashes % 2 === 1
+}
+
+function isInsideCodeContext(state: EditorState, pos: number): boolean {
+  let node: ReturnType<ReturnType<typeof syntaxTree>['resolveInner']> | null = syntaxTree(
+    state
+  ).resolveInner(pos, -1)
+  while (node) {
+    if (
+      node.name === 'FencedCode' ||
+      node.name === 'InlineCode' ||
+      node.name === 'CodeBlock' ||
+      node.name === 'CodeText'
+    ) {
+      return true
+    }
+    node = node.parent
+  }
+  return false
 }
 
 /**
- * Wraps non-empty selections with matching delimiters/brackets and balances
- * nested `[[|]]` when typing `[` inside `[|]`.
+ * Unified Obsidian-style auto-pairing, selection wrapping, overtype, and
+ * paired deletion extension backed by a single `StateField` (`closePairState`)
+ * and multi-cursor `changeByRange` transactions.
  */
-export const bracketAndWrapExtension: Extension = EditorView.inputHandler.of(
-  (view, from, to, text) => {
+export const bracketAndWrapExtension: Extension = [
+  closePairState,
+  EditorView.inputHandler.of((view, from, to, text) => {
     if (view.state.readOnly || view.composing) return false
 
-    const pair = WRAP_PAIRS[text]
-    if (!pair) return false
+    const state = view.state
+    const doc = state.doc
+    const wrapPair = WRAP_PAIRS[text]
+    const isTrackedCloseCandidate =
+      text === ')' ||
+      text === ']' ||
+      text === '}' ||
+      text === '`' ||
+      QUOTE_PAIRS.has(text) ||
+      SINGLE_MD_PAIRS.has(text) ||
+      DOUBLE_MD_PAIRS.has(text)
 
-    // Wrap non-empty selection in place
-    if (from < to) {
-      const selected = view.state.doc.sliceString(from, to)
-      view.dispatch({
-        changes: { from, to, insert: `${pair[0]}${selected}${pair[1]}` },
-        selection: EditorSelection.range(from + pair[0].length, to + pair[0].length),
+    if (!wrapPair && !isTrackedCloseCandidate) return false
+
+    // When all ranges are non-empty, wrap every selected range uniformly
+    const ranges = state.selection.ranges
+    if (from < to && wrapPair && ranges.every(r => !r.empty)) {
+      const tr = state.changeByRange(range => {
+        const selected = doc.sliceString(range.from, range.to)
+        return {
+          changes: {
+            from: range.from,
+            to: range.to,
+            insert: `${wrapPair[0]}${selected}${wrapPair[1]}`,
+          },
+          range: EditorSelection.range(
+            range.from + wrapPair[0].length,
+            range.to + wrapPair[0].length
+          ),
+        }
       })
+      view.dispatch(state.update(tr, { scrollIntoView: true, userEvent: 'input.type' }))
       return true
     }
 
-    // Balance `[[` when typing `[` right inside `[|]`
-    if (text === '[') {
-      const prevChar = from > 0 ? view.state.doc.sliceString(from - 1, from) : ''
-      const nextChar =
-        from < view.state.doc.length ? view.state.doc.sliceString(from, from + 1) : ''
-      if (prevChar === '[' && nextChar === ']') {
-        view.dispatch({
-          changes: { from, to: from, insert: '[]' },
-          selection: EditorSelection.cursor(from + 1),
-        })
-        return true
-      }
-    }
+    if (from !== to) return false
 
-    return false
-  }
-)
+    let handledAny = false
+    const tr = state.changeByRange(range => {
+      if (!range.empty) return { range }
+      const pos = range.head
+      const prevChar = pos > 0 ? doc.sliceString(pos - 1, pos) : ''
+      const prevChar2 = pos > 1 ? doc.sliceString(pos - 2, pos - 1) : ''
+      const nextChar = pos < doc.length ? doc.sliceString(pos, pos + 1) : ''
+      const inCode = isInsideCodeContext(state, pos)
+      const escaped = isEscapedAt(doc, pos)
+      const tracked = isTrackedCloseCandidate ? getTrackedClose(state, pos, text) : null
+
+      // 1. Mid-way through overtyping a multi-char closing delimiter (`**bold*|*`, `[[link|]]`)
+      if (tracked && pos > tracked.from) {
+        handledAny = true
+        return { range: EditorSelection.cursor(pos + 1) }
+      }
+
+      // 2. Upgrade `[|]` -> `[[|]]` outside code
+      if (
+        !inCode &&
+        !escaped &&
+        text === '[' &&
+        prevChar === '[' &&
+        nextChar === ']' &&
+        prevChar2 !== '['
+      ) {
+        handledAny = true
+        return {
+          changes: { from: pos, to: pos, insert: '[]' },
+          effects: setClosePairEffect.of({
+            from: pos + 1,
+            to: pos + 3,
+            replaceOverlap: true,
+          }),
+          range: EditorSelection.cursor(pos + 1),
+        }
+      }
+
+      // 3. Upgrade single Markdown pair (`*|*`, `_|_`, `$|$`) -> double (`**|**`, `__|__`, `$$|$$`)
+      if (
+        !inCode &&
+        !escaped &&
+        SINGLE_MD_PAIRS.has(text) &&
+        prevChar === text &&
+        nextChar === text &&
+        prevChar2 !== text &&
+        (!tracked || tracked.to - tracked.from === 1)
+      ) {
+        handledAny = true
+        return {
+          changes: { from: pos, to: pos, insert: `${text}${text}` },
+          effects: setClosePairEffect.of({
+            from: pos + 1,
+            to: pos + 3,
+            replaceOverlap: true,
+          }),
+          range: EditorSelection.cursor(pos + 1),
+        }
+      }
+
+      // 4. Triple backtick fence (`` ``| `` -> `` ```|``` ``)
+      if (!escaped && text === '`' && prevChar === '`' && prevChar2 === '`' && nextChar !== '`') {
+        const lineStart = doc.lineAt(pos).from
+        if (pos - 2 === lineStart) {
+          handledAny = true
+          return {
+            changes: { from: pos, to: pos, insert: '````' },
+            effects: setClosePairEffect.of({
+              from: pos + 1,
+              to: pos + 4,
+              replaceOverlap: true,
+            }),
+            range: EditorSelection.cursor(pos + 1),
+          }
+        }
+      }
+
+      // 5. Overtype tracked closing token (`)`, `]`, `}`, `"`, `'`, `` ` ``, `*`, `_`, `$`, `~`, `=`)
+      if (tracked) {
+        handledAny = true
+        return { range: EditorSelection.cursor(pos + 1) }
+      }
+
+      if (escaped) return { range }
+
+      // 6. Standard asymmetric brackets (`(`, `[`, `{`)
+      const closeBracket = OPEN_CLOSE_BRACKETS[text]
+      if (closeBracket) {
+        if (!nextChar || /\s/.test(nextChar) || OPEN_BEFORE_CHARS.has(nextChar)) {
+          handledAny = true
+          return {
+            changes: { from: pos, to: pos, insert: `${text}${closeBracket}` },
+            effects: setClosePairEffect.of({ from: pos + 1, to: pos + 2 }),
+            range: EditorSelection.cursor(pos + 1),
+          }
+        }
+        return { range }
+      }
+
+      // 7. Double-prefix Markdown pairs (`~~|~~`, `==|==`) outside code
+      if (
+        !inCode &&
+        DOUBLE_MD_PAIRS.has(text) &&
+        prevChar === text &&
+        nextChar !== text &&
+        prevChar2 !== text
+      ) {
+        handledAny = true
+        return {
+          changes: { from: pos, to: pos, insert: `${text}${text}${text}` },
+          effects: setClosePairEffect.of({ from: pos + 1, to: pos + 3 }),
+          range: EditorSelection.cursor(pos + 1),
+        }
+      }
+
+      // 8. Quotes, backtick, and single Markdown pairs (`"`, `'`, `` ` ``, `*`, `_`, `$`)
+      const isSinglePair =
+        QUOTE_PAIRS.has(text) || text === '`' || (!inCode && SINGLE_MD_PAIRS.has(text))
+      if (isSinglePair) {
+        const prevIsWord = /[\p{L}\p{N}_]/u.test(prevChar)
+        const nextIsWord = /[\p{L}\p{N}]/u.test(nextChar)
+        if (!prevIsWord && !nextIsWord) {
+          handledAny = true
+          return {
+            changes: { from: pos, to: pos, insert: `${text}${text}` },
+            effects: setClosePairEffect.of({ from: pos + 1, to: pos + 2 }),
+            range: EditorSelection.cursor(pos + 1),
+          }
+        }
+      }
+
+      return { range }
+    })
+
+    if (!handledAny) return false
+    view.dispatch(state.update(tr, { scrollIntoView: true, userEvent: 'input.type' }))
+    return true
+  }),
+]
 
 const FORMAT_MARKERS: Record<
   Exclude<EditorFormatType, 'link' | 'clear'>,
@@ -69,7 +326,7 @@ const FORMAT_MARKERS: Record<
   em: ['*', '*'],
   u: ['<u>', '</u>'],
   del: ['~~', '~~'],
-  mark: ['<mark>', '</mark>'],
+  mark: ['==', '=='],
   inline_code: ['`', '`'],
   inline_math: ['$', '$'],
 }
@@ -80,6 +337,7 @@ function stripInlineFormatting(text: string): string {
     .replace(/\*\*([\s\S]*?)\*\*/g, '$1')
     .replace(/__([\s\S]*?)__/g, '$1')
     .replace(/~~([\s\S]*?)~~/g, '$1')
+    .replace(/==([^=\n]+)==/g, '$1')
     .replace(/`([^`]*)`/g, '$1')
     .replace(/\*([^*\n]+)\*/g, '$1')
     .replace(/_([^_\n]+)_/g, '$1')
@@ -597,7 +855,7 @@ export function getActiveInlineFormats(
     Math.min(state.doc.length, to + 7)
   )
   if (/<u>[\s\S]*<\/u>/i.test(rawSlice)) formats.add('u')
-  if (/<mark>[\s\S]*<\/mark>/i.test(rawSlice)) formats.add('mark')
+  if (/<mark>[\s\S]*<\/mark>|==[^=\n]+==/i.test(rawSlice)) formats.add('mark')
   if (/\$[^$\n]+\$/.test(rawSlice)) formats.add('inline_math')
   return [...formats]
 }
@@ -757,6 +1015,62 @@ export function getSelectionInfoFromView(view: EditorView): EditorSelectionInfo 
   }
 }
 
+const continueMarkdownListOrNewline = insertNewlineContinueMarkupCommand({
+  nonTightLists: false,
+})
+
+const EMPTY_PAIR_TOKENS: ReadonlyArray<[string, string]> = [
+  ['**', '**'],
+  ['__', '__'],
+  ['~~', '~~'],
+  ['==', '=='],
+  ['$$', '$$'],
+  ['[[', ']]'],
+  ['*', '*'],
+  ['_', '_'],
+  ['$', '$'],
+  ['`', '`'],
+  ['(', ')'],
+  ['[', ']'],
+  ['{', '}'],
+  ['"', '"'],
+  ["'", "'"],
+]
+
+function deleteEmptyMarkdownPairBackward(view: EditorView): boolean {
+  if (view.state.readOnly) return false
+  const state = view.state
+  const doc = state.doc
+  let deletedAny = false
+
+  const tr = state.changeByRange(range => {
+    if (!range.empty) return { range }
+    const pos = range.head
+    for (const [open, close] of EMPTY_PAIR_TOKENS) {
+      if (
+        pos >= open.length &&
+        pos + close.length <= doc.length &&
+        doc.sliceString(pos - open.length, pos) === open &&
+        doc.sliceString(pos, pos + close.length) === close
+      ) {
+        deletedAny = true
+        return {
+          changes: { from: pos - open.length, to: pos + close.length, insert: '' },
+          range: EditorSelection.cursor(pos - open.length),
+        }
+      }
+    }
+    return { range }
+  })
+
+  if (deletedAny) {
+    view.dispatch(state.update(tr, { scrollIntoView: true, userEvent: 'delete.backward' }))
+    return true
+  }
+
+  return deleteMarkupBackward(view)
+}
+
 export function createMarkdownKeymap(): Extension {
   const headingBindings = ([1, 2, 3, 4, 5, 6] as const).map(level => ({
     key: `Mod-${level}`,
@@ -768,7 +1082,8 @@ export function createMarkdownKeymap(): Extension {
   }))
 
   return keymap.of([
-    ...markdownKeymap,
+    { key: 'Enter', run: continueMarkdownListOrNewline },
+    { key: 'Backspace', run: deleteEmptyMarkdownPairBackward },
     {
       key: 'Mod-b',
       run: view => {
