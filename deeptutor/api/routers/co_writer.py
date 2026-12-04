@@ -667,6 +667,7 @@ class CreateDocumentRequest(BaseModel):
     parent_id: str | None = None
     title: str | None = None
     content: str = ""
+    markdown: str | None = None
 
 
 class UpdateDocumentRequest(BaseModel):
@@ -678,6 +679,7 @@ class UpdateDocumentRequest(BaseModel):
     pinned: bool = False
     title: str | None = None
     content: str | None = None
+    markdown: str | None = None
 
 
 class DocumentResponse(CoWriterDocument):
@@ -963,6 +965,124 @@ async def note_backlinks(doc_id: str):
     }
 
 
+_BLOCKED_ASSET_MIMES = frozenset(
+    {
+        "text/html",
+        "application/xhtml+xml",
+        "image/svg+xml",
+        "text/javascript",
+        "application/javascript",
+        "application/x-javascript",
+        "application/x-msdownload",
+        "application/x-msdos-program",
+        "application/x-sh",
+        "application/x-csh",
+        "application/x-bat",
+        "application/x-executable",
+    }
+)
+
+_BLOCKED_ASSET_EXTENSIONS = frozenset(
+    {
+        ".html",
+        ".htm",
+        ".xhtml",
+        ".shtml",
+        ".svg",
+        ".svgz",
+        ".js",
+        ".mjs",
+        ".cjs",
+        ".exe",
+        ".dll",
+        ".bat",
+        ".cmd",
+        ".com",
+        ".msi",
+        ".ps1",
+        ".vbs",
+        ".vbe",
+        ".hta",
+        ".scr",
+        ".pif",
+        ".sh",
+    }
+)
+
+_MIME_TO_SUFFIX = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "image/bmp": ".bmp",
+    "image/avif": ".avif",
+    "audio/mpeg": ".mp3",
+    "audio/wav": ".wav",
+    "audio/ogg": ".ogg",
+    "audio/mp4": ".m4a",
+    "audio/flac": ".flac",
+    "video/mp4": ".mp4",
+    "video/webm": ".webm",
+    "video/quicktime": ".mov",
+    "application/pdf": ".pdf",
+    "text/markdown": ".md",
+    "text/x-markdown": ".md",
+    "text/plain": ".txt",
+    "text/csv": ".csv",
+    "application/json": ".json",
+    "application/yaml": ".yaml",
+    "text/yaml": ".yaml",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+    "application/zip": ".zip",
+    "application/x-zip-compressed": ".zip",
+}
+
+_INLINE_SAFE_EXTENSIONS = frozenset(
+    {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".webp",
+        ".gif",
+        ".bmp",
+        ".avif",
+        ".mp3",
+        ".wav",
+        ".ogg",
+        ".m4a",
+        ".flac",
+        ".mp4",
+        ".webm",
+        ".mov",
+        ".pdf",
+    }
+)
+
+_TEXT_PLAIN_EXTENSIONS = frozenset(
+    {
+        ".md",
+        ".markdown",
+        ".txt",
+        ".csv",
+        ".tsv",
+        ".json",
+        ".yaml",
+        ".yml",
+        ".toml",
+        ".log",
+        ".tex",
+        ".bib",
+        ".py",
+        ".ts",
+        ".tsx",
+        ".css",
+        ".sql",
+    }
+)
+
+
 @router.post("/documents/{doc_id}/assets")
 async def upload_note_asset(doc_id: str, file: UploadFile = File(...)):
     import uuid
@@ -970,18 +1090,17 @@ async def upload_note_asset(doc_id: str, file: UploadFile = File(...)):
     storage = get_co_writer_storage()
     if not storage.doc_exists(_validate_doc_id(doc_id)):
         raise HTTPException(status_code=404, detail="Page not found")
-    allowed = {
-        "image/png": ".png",
-        "image/jpeg": ".jpg",
-        "image/webp": ".webp",
-        "image/gif": ".gif",
-        "audio/mpeg": ".mp3",
-        "audio/wav": ".wav",
-        "video/mp4": ".mp4",
-        "application/pdf": ".pdf",
-    }
-    suffix = allowed.get(file.content_type or "")
-    if not suffix:
+    content_type = (file.content_type or "").split(";")[0].strip().lower()
+    if content_type in _BLOCKED_ASSET_MIMES:
+        raise HTTPException(status_code=400, detail="Unsupported attachment type")
+
+    raw_ext = Path(file.filename or "").suffix.lower()
+    if raw_ext in _BLOCKED_ASSET_EXTENSIONS:
+        raise HTTPException(status_code=400, detail="Unsupported attachment type")
+
+    ext = raw_ext if re.fullmatch(r"\.[a-z0-9]{1,10}", raw_ext) else ""
+    suffix = ext or _MIME_TO_SUFFIX.get(content_type, "")
+    if not suffix or suffix in _BLOCKED_ASSET_EXTENSIONS:
         raise HTTPException(status_code=400, detail="Unsupported attachment type")
     data = await file.read(25 * 1024 * 1024 + 1)
     if not data or len(data) > 25 * 1024 * 1024:
@@ -1003,12 +1122,29 @@ async def read_note_asset(doc_id: str, name: str):
 
     storage = get_co_writer_storage()
     _validate_doc_id(doc_id)
-    if not re.fullmatch(r"[0-9a-f]{32}\.(png|jpg|webp|gif|mp3|wav|mp4|pdf)", name):
+    if not re.fullmatch(r"[0-9a-f]{32}\.[a-z0-9]{1,10}", name):
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    suffix = Path(name).suffix.lower()
+    if suffix in _BLOCKED_ASSET_EXTENSIONS:
         raise HTTPException(status_code=404, detail="Attachment not found")
     path = storage.doc_root(doc_id) / "assets" / name
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Attachment not found")
-    return FileResponse(path, headers={"X-Content-Type-Options": "nosniff"})
+    if suffix in _TEXT_PLAIN_EXTENSIONS:
+        return FileResponse(
+            path,
+            media_type="text/plain; charset=utf-8",
+            headers={"X-Content-Type-Options": "nosniff"},
+        )
+    if suffix in _INLINE_SAFE_EXTENSIONS:
+        return FileResponse(path, headers={"X-Content-Type-Options": "nosniff"})
+    return FileResponse(
+        path,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": f'attachment; filename="{name}"',
+        },
+    )
 
 
 class ClipRequest(BaseModel):
@@ -1064,6 +1200,7 @@ async def append_note_clip(doc_id: str, request: ClipRequest):
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             doc.content = blocks_to_markdown(doc.blocks)
+            doc.markdown = None
         doc.revision += 1
         import time
 
