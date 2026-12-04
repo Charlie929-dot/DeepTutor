@@ -146,6 +146,7 @@ export default function NoteWorkspace({
         JSON.stringify({
           title: latest.current.title,
           blocks: latest.current.blocks,
+          markdown: latest.current.markdown ?? null,
           revision: latest.current.revision,
         })
       )
@@ -161,16 +162,29 @@ export default function NoteWorkspace({
         const result = await saveNote(docId, {
           title: snapshot.title,
           blocks: snapshot.blocks,
+          ...(typeof snapshot.markdown === 'string' ? { markdown: snapshot.markdown } : {}),
           expected_revision: snapshot.revision,
         })
-        latest.current = { ...latest.current, revision: result.revision, content: result.content }
+        latest.current = {
+          ...latest.current,
+          revision: result.revision,
+          content: result.content,
+          ...(result.markdown !== undefined ? { markdown: result.markdown } : {}),
+        }
         savedVersion.current = at
         if (version.current === at) {
           if (draftKey) browserStorage.removeRaw('local', draftKey)
           setStatus('Saved')
         } else persistDraft()
         setPage(current =>
-          current ? { ...current, revision: result.revision, content: result.content } : current
+          current
+            ? {
+                ...current,
+                revision: result.revision,
+                content: result.content,
+                ...(result.markdown !== undefined ? { markdown: result.markdown } : {}),
+              }
+            : current
         )
         setPages(current =>
           current.map(p =>
@@ -193,11 +207,25 @@ export default function NoteWorkspace({
       inflight.current = null
     }
   }, [docId, draftKey, persistDraft])
+  const flushPending = useCallback(() => {
+    if (timer.current) {
+      clearTimeout(timer.current)
+      timer.current = null
+    }
+    if (version.current !== savedVersion.current) {
+      void flush().catch(() => {})
+    }
+  }, [flush])
+  const flushPendingRef = useRef(flushPending)
+  flushPendingRef.current = flushPending
   const changed = useCallback(
     (patch: Partial<NotePage>) => {
       if (!latest.current) return
-      if (patch.blocks && JSON.stringify(patch.blocks) === JSON.stringify(latest.current.blocks))
-        return
+      const markdownChanged =
+        patch.markdown !== undefined && patch.markdown !== latest.current.markdown
+      const blocksUnchanged =
+        patch.blocks && JSON.stringify(patch.blocks) === JSON.stringify(latest.current.blocks)
+      if (blocksUnchanged && !markdownChanged && patch.title === undefined) return
       latest.current = { ...latest.current, ...patch }
       // Keep the editor's remount snapshot current too. Updating only the ref
       // leaves initialContent stale after a lazy component reload/remount.
@@ -224,7 +252,12 @@ export default function NoteWorkspace({
             const draft = JSON.parse(raw)
             if (Array.isArray(draft.blocks)) {
               if (draft.revision === doc.revision) {
-                doc = { ...doc, title: draft.title, blocks: draft.blocks }
+                doc = {
+                  ...doc,
+                  title: draft.title,
+                  blocks: draft.blocks,
+                  ...(typeof draft.markdown === 'string' ? { markdown: draft.markdown } : {}),
+                }
                 version.current++
               } else setRecovery(draft)
             }
@@ -247,18 +280,33 @@ export default function NoteWorkspace({
       .catch(err => setError(String(err)))
     return () => {
       cancelled = true
-      if (timer.current) clearTimeout(timer.current)
+      flushPendingRef.current()
     }
   }, [docId, draftKey, owner, refreshPages, refreshSuggestions])
   useEffect(() => {
     const onUnload = (e: BeforeUnloadEvent) => {
       if (version.current !== savedVersion.current) {
+        flushPendingRef.current()
         e.preventDefault()
         e.returnValue = ''
       }
     }
+    const onPageHide = () => {
+      flushPendingRef.current()
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingRef.current()
+      }
+    }
     window.addEventListener('beforeunload', onUnload)
-    return () => window.removeEventListener('beforeunload', onUnload)
+    window.addEventListener('pagehide', onPageHide)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      window.removeEventListener('beforeunload', onUnload)
+      window.removeEventListener('pagehide', onPageHide)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
   }, [])
   useEffect(() => {
     const el = root.current
@@ -732,7 +780,10 @@ export default function NoteWorkspace({
                       })
                     : askAtCursor(`${t('Discuss this feedback')}: ${suggestion.explanation}`)
                 }
-                onChange={blocks => changed({ blocks })}
+                onChange={(blocks, markdown) =>
+                  changed({ blocks, ...(markdown !== undefined ? { markdown } : {}) })
+                }
+                onBlur={flushPending}
                 onReady={handle => {
                   editor.current = handle
                   if (version.current !== savedVersion.current) void flush().catch(() => {})
