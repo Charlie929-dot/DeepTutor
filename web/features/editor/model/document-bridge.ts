@@ -228,34 +228,58 @@ export function parseDeepTutorBlockJson(raw: string): NoteBlock | null {
  * document. Standard Markdown blocks serialize cleanly; rich DeepTutor blocks
  * serialize as ```deeptutor-block fenced JSON blocks.
  */
+const UNORDERED_LIST_BLOCK_TYPES = new Set([
+  'bulletListItem',
+  'checkListItem',
+  'toggleListItem',
+])
+
+function isSameTightListGroup(a: NoteBlock, b: NoteBlock): boolean {
+  if (a.type === 'numberedListItem' && b.type === 'numberedListItem') return true
+  return UNORDERED_LIST_BLOCK_TYPES.has(a.type) && UNORDERED_LIST_BLOCK_TYPES.has(b.type)
+}
+
 export function noteBlocksToMarkdown(blocks: NoteBlock[]): string {
   if (!blocks.length) return ''
-  const parts: string[] = []
+  let output = ''
+  let prevBlock: NoteBlock | null = null
   let orderedCounter = 0
 
   for (const block of blocks) {
+    let serialized: string
     if (isRichNoteBlock(block)) {
       orderedCounter = 0
-      parts.push(serializeDeepTutorBlockFence(block))
-      continue
+      serialized = serializeDeepTutorBlockFence(block)
+    } else {
+      if (block.type === 'numberedListItem') {
+        orderedCounter += 1
+      } else {
+        orderedCounter = 0
+      }
+      serialized = serializeStandardBlockWithChildren(block, 0, orderedCounter || 1)
     }
 
-    if (block.type === 'numberedListItem') {
-      orderedCounter += 1
-    } else {
-      orderedCounter = 0
+    if (prevBlock !== null) {
+      const separator =
+        !isRichNoteBlock(prevBlock) &&
+        !isRichNoteBlock(block) &&
+        isSameTightListGroup(prevBlock, block)
+          ? '\n'
+          : '\n\n'
+      output += separator
     }
-    parts.push(serializeStandardBlockWithChildren(block, 0, orderedCounter || 1))
+    output += serialized
+    prevBlock = block
   }
 
-  return parts.join('\n\n')
+  return output
 }
 
 export function parseInlineMarkdown(text: string): Record<string, unknown>[] {
   if (!text) return []
   const items: Record<string, unknown>[] = []
   const tokenRegex =
-    /(`[^`\n]+`|\[([^\]\n]+)\]\(([^)\s]+)\)|<u>([\s\S]*?)<\/u>|<mark>([\s\S]*?)<\/mark>|\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|\*([^*\n]+)\*|_([^_\n]+)_|\$([^$\n]+)\$)/g
+    /(`[^`\n]+`|\[([^\]\n]+)\]\(([^)\s]+)\)|<u>([\s\S]*?)<\/u>|<mark>([\s\S]*?)<\/mark>|==([^=\n]+)==|\*\*([^*\n]+)\*\*|__([^_\n]+)__|~~([^~\n]+)~~|\*([^*\n]+)\*|_([^_\n]+)_|\$([^$\n]+)\$)/g
 
   let lastIndex = 0
   let match: RegExpExecArray | null
@@ -298,16 +322,16 @@ export function parseInlineMarkdown(text: string): Record<string, unknown>[] {
       }
     } else if (match[4] !== undefined) {
       items.push({ type: 'text', text: match[4], styles: { underline: true } })
-    } else if (match[5] !== undefined) {
-      items.push({ type: 'text', text: match[5], styles: { highlight: true } })
-    } else if (match[6] !== undefined || match[7] !== undefined) {
-      items.push({ type: 'text', text: match[6] ?? match[7], styles: { bold: true } })
-    } else if (match[8] !== undefined) {
-      items.push({ type: 'text', text: match[8], styles: { strike: true } })
-    } else if (match[9] !== undefined || match[10] !== undefined) {
-      items.push({ type: 'text', text: match[9] ?? match[10], styles: { italic: true } })
-    } else if (match[11] !== undefined) {
-      items.push({ type: 'inlineMath', props: { formula: match[11] } })
+    } else if (match[5] !== undefined || match[6] !== undefined) {
+      items.push({ type: 'text', text: match[5] ?? match[6], styles: { highlight: true } })
+    } else if (match[7] !== undefined || match[8] !== undefined) {
+      items.push({ type: 'text', text: match[7] ?? match[8], styles: { bold: true } })
+    } else if (match[9] !== undefined) {
+      items.push({ type: 'text', text: match[9], styles: { strike: true } })
+    } else if (match[10] !== undefined || match[11] !== undefined) {
+      items.push({ type: 'text', text: match[10] ?? match[11], styles: { italic: true } })
+    } else if (match[12] !== undefined) {
+      items.push({ type: 'inlineMath', props: { formula: match[12] } })
     }
 
     lastIndex = tokenRegex.lastIndex
@@ -469,16 +493,95 @@ export function parseMarkdownWithSpans(
 
   const lines = normalized.split('\n')
   const rawSpans: ParsedMarkdownBlockSpan[] = []
+  let listStack: { indent: number; block: NoteBlock; rootSpan: ParsedMarkdownBlockSpan }[] = []
   let i = 0
+
+  const measureIndent = (ws: string) =>
+    ws.split('').reduce((sum, ch) => sum + (ch === '\t' ? 4 : 1), 0)
+
+  const pushListItem = (indentWs: string, block: NoteBlock, lineNo: number) => {
+    const indent = measureIndent(indentWs)
+    while (listStack.length > 0 && listStack[listStack.length - 1].indent >= indent) {
+      listStack.pop()
+    }
+    if (listStack.length > 0) {
+      const parent = listStack[listStack.length - 1]
+      parent.block.children = [...(parent.block.children || []), block]
+      parent.rootSpan.toLine = lineNo
+      listStack.push({ indent, block, rootSpan: parent.rootSpan })
+    } else {
+      const span: ParsedMarkdownBlockSpan = {
+        block,
+        fromLine: lineNo,
+        toLine: lineNo,
+      }
+      rawSpans.push(span)
+      listStack = [{ indent, block, rootSpan: span }]
+    }
+  }
 
   while (i < lines.length) {
     const line = lines[i]
     if (!line.trim()) {
+      listStack = []
       i += 1
       continue
     }
 
     const startLine = i + 1
+
+    const checkMatch = /^(\s*)[-*+]\s+\[([ xX])\](?:\s+(.*))?$/.exec(line)
+    if (checkMatch) {
+      pushListItem(
+        checkMatch[1],
+        {
+          id: createBlockId(),
+          type: 'checkListItem',
+          props: { checked: checkMatch[2].toLowerCase() === 'x' },
+          content: parseInlineMarkdown(checkMatch[3] || ''),
+          children: [],
+        },
+        startLine
+      )
+      i += 1
+      continue
+    }
+
+    const bulletMatch = /^(\s*)[-*+]\s+(.*)$/.exec(line)
+    if (bulletMatch) {
+      pushListItem(
+        bulletMatch[1],
+        {
+          id: createBlockId(),
+          type: 'bulletListItem',
+          props: {},
+          content: parseInlineMarkdown(bulletMatch[2]),
+          children: [],
+        },
+        startLine
+      )
+      i += 1
+      continue
+    }
+
+    const orderedMatch = /^(\s*)\d+[.)]\s+(.*)$/.exec(line)
+    if (orderedMatch) {
+      pushListItem(
+        orderedMatch[1],
+        {
+          id: createBlockId(),
+          type: 'numberedListItem',
+          props: {},
+          content: parseInlineMarkdown(orderedMatch[2]),
+          children: [],
+        },
+        startLine
+      )
+      i += 1
+      continue
+    }
+
+    listStack = []
 
     const singleMath = /^\s*\$\$(.+?)\$\$\s*$/.exec(line)
     if (singleMath) {
@@ -650,57 +753,6 @@ export function parseMarkdownWithSpans(
         i += 1
         continue
       }
-    }
-
-    const checkMatch = /^\s*[-*+]\s+\[([ xX])\]\s+(.*)$/.exec(line)
-    if (checkMatch) {
-      rawSpans.push({
-        block: {
-          id: createBlockId(),
-          type: 'checkListItem',
-          props: { checked: checkMatch[1].toLowerCase() === 'x' },
-          content: parseInlineMarkdown(checkMatch[2]),
-          children: [],
-        },
-        fromLine: startLine,
-        toLine: startLine,
-      })
-      i += 1
-      continue
-    }
-
-    const bulletMatch = /^\s*[-*+]\s+(.*)$/.exec(line)
-    if (bulletMatch) {
-      rawSpans.push({
-        block: {
-          id: createBlockId(),
-          type: 'bulletListItem',
-          props: {},
-          content: parseInlineMarkdown(bulletMatch[1]),
-          children: [],
-        },
-        fromLine: startLine,
-        toLine: startLine,
-      })
-      i += 1
-      continue
-    }
-
-    const orderedMatch = /^\s*\d+[.)]\s+(.*)$/.exec(line)
-    if (orderedMatch) {
-      rawSpans.push({
-        block: {
-          id: createBlockId(),
-          type: 'numberedListItem',
-          props: {},
-          content: parseInlineMarkdown(orderedMatch[1]),
-          children: [],
-        },
-        fromLine: startLine,
-        toLine: startLine,
-      })
-      i += 1
-      continue
     }
 
     const paraLines: string[] = [line]

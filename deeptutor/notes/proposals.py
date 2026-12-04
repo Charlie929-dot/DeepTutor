@@ -192,6 +192,7 @@ def review(storage, doc_id, proposal_id, *, accept, blocks=None):
                 doc.blocks.extend(replacement)
             validate_blocks(doc.blocks)
             doc.content = blocks_to_markdown(doc.blocks)
+            doc.markdown = None
             doc.revision += 1
             doc.updated_at = time.time()
             doc.applied_suggestion_ids = (doc.applied_suggestion_ids + [proposal_id])[-1000:]

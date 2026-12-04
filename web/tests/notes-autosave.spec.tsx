@@ -199,7 +199,7 @@ it('serializes edits made during an in-flight save against the returned revision
     title: 'Second',
     expected_revision: 2,
   })
-  await waitFor(() => expect(screen.getByText('Saved')).toBeInTheDocument())
+  await waitFor(() => expect(screen.getByRole('status', { name: 'Saved' })).toBeInTheDocument())
   expect(title).toHaveValue('Second')
 })
 it('keeps a recovery draft on conflict instead of overwriting a newer page', async () => {

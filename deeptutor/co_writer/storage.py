@@ -41,6 +41,7 @@ class CoWriterDocument(BaseModel):
     id: str
     title: str = ""
     content: str = ""
+    markdown: str | None = None
     blocks: list[dict[str, Any]] | None = None
     schema_version: int = 1
     revision: int = 0
@@ -230,6 +231,7 @@ class CoWriterStorage:
         *,
         title: str | None = None,
         content: str = "",
+        markdown: str | None = None,
         blocks: list[dict[str, Any]] | None = None,
         parent_id: str | None = None,
     ) -> CoWriterDocument:
@@ -249,6 +251,7 @@ class CoWriterStorage:
                 id=doc_id,
                 title=resolved_title,
                 content=content,
+                markdown=markdown,
                 blocks=blocks,
                 parent_id=parent_id,
                 created_at=now,
@@ -305,6 +308,7 @@ class CoWriterStorage:
         *,
         title: str | None = None,
         content: str | None = None,
+        markdown: str | None = None,
         blocks: list[dict[str, Any]] | None = None,
         expected_revision: int | None = None,
         **metadata,
@@ -316,7 +320,8 @@ class CoWriterStorage:
             if expected_revision is not None and document.revision != expected_revision:
                 raise RevisionConflict("This page changed elsewhere. Reload before saving.")
             if (
-                blocks is not None or (document.blocks is not None and content is not None)
+                blocks is not None
+                or (document.blocks is not None and (content is not None or markdown is not None))
             ) and expected_revision is None:
                 raise RevisionConflict("Block pages require expected_revision.")
             if document.blocks is not None and content is not None and blocks is None:
@@ -330,6 +335,9 @@ class CoWriterStorage:
                         _atomic_write_text(backup, document.content)
                 document.blocks = blocks
                 content = blocks_to_markdown(blocks)
+                document.markdown = markdown
+            elif markdown is not None:
+                document.markdown = markdown
             if content is not None:
                 document.content = content
                 if title is None and (not document.title or document.title == "Untitled draft"):

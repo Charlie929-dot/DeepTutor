@@ -9,6 +9,7 @@ import {
   toggleInlineFormat,
   transformActiveBlock,
 } from '@/features/editor/cm/brackets-and-commands'
+import { blockTrackerField, getBlockIdAtPos } from '@/features/editor/cm/block-tracker'
 import {
   livePreviewBlockField,
   livePreviewInlinePlugin,
@@ -30,7 +31,7 @@ import {
   parseDeepTutorBlockJson,
   serializeDeepTutorBlockFence,
 } from '@/features/editor/model/document-bridge'
-import { fitSchema, parseLegacyNoteContent } from '@/features/notes/components/NoteEditor'
+import NoteEditor, { fitSchema, parseLegacyNoteContent } from '@/features/notes/components/NoteEditor'
 import { blockLineCenter } from '@/features/notes/components/NoteThreadMarkers'
 import NoteTopBar from '@/features/notes/components/NoteTopBar'
 import { countNoteText } from '@/features/notes/model/stats'
@@ -592,5 +593,444 @@ describe('SearchBar & SourceModeHeader controls', () => {
     expect(screen.getByText('3 · 42')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Exit source code mode' }))
     expect(onExitSourceMode).toHaveBeenCalledOnce()
+  })
+})
+
+describe('Editor regression fixes: lists, indentation, blank-line block anchor', () => {
+  it('keeps consecutive list and checklist items tight without inserting blank lines and round-trips nested items', () => {
+    const source = [
+      '- [ ] Parent task',
+      '  - [ ] Child task 1',
+      '  - [x] Child task 2',
+      '- [ ] Second parent',
+    ].join('\n')
+
+    const blocks = markdownToNoteBlocks(source)
+    expect(blocks).toHaveLength(2)
+    expect(blocks[0].type).toBe('checkListItem')
+    expect(blocks[0].children).toHaveLength(2)
+    expect(blocks[0].children?.[0].type).toBe('checkListItem')
+    expect(blocks[1].type).toBe('checkListItem')
+
+    const serialized = noteBlocksToMarkdown(blocks)
+    expect(serialized).toBe(source)
+  })
+
+  it('resolves getBlockIdAtPos on trailing or intermediate blank lines to the nearest preceding block', () => {
+    const doc = ['# Title', '', 'Paragraph two', '', ''].join('\n')
+    const state = EditorState.create({
+      doc,
+      extensions: [blockTrackerField],
+    })
+    const spans = state.field(blockTrackerField).spans
+    expect(spans).toHaveLength(2)
+
+    // Line 4 (blank line after Paragraph two) should resolve to Paragraph two, not Title
+    const line4Pos = state.doc.line(4).from
+    expect(getBlockIdAtPos(state, line4Pos)).toBe(spans[1].block.id)
+  })
+
+  it('uses Obsidian-default 4-wide tab indentation and continues nested checklists on Enter', async () => {
+    const ref = createRef<MarkdownEditorHandle>()
+    const onChange = vi.fn()
+    render(
+      <MarkdownEditor
+        ref={ref}
+        value={'- [ ] Parent\n\t- [ ] Child'}
+        onChange={onChange}
+      />
+    )
+
+    const textbox = screen.getByRole('textbox')
+    const view = EditorView.findFromDOM(textbox as HTMLElement)!
+    expect(view).toBeTruthy()
+    expect(view.state.tabSize).toBe(4)
+
+    act(() => {
+      view.dispatch({
+        selection: EditorSelection.cursor(view.state.doc.length),
+      })
+    })
+    fireEvent.keyDown(textbox, { key: 'Enter' })
+
+    expect(ref.current?.getMarkdown()).toBe('- [ ] Parent\n\t- [ ] Child\n\t- [ ] ')
+  })
+
+  it('uses page.markdown verbatim as Single Source of Truth in NoteEditor', () => {
+    const rawMarkdown = '# Custom\n\n- [ ] Parent\n\t- [ ] Child\n\n\nParagraph with   spaces'
+    const pageWithMarkdown: NotePage = {
+      ...samplePage,
+      markdown: rawMarkdown,
+      blocks: [
+        { id: 'b1', type: 'paragraph', props: {}, content: [{ type: 'text', text: 'Stale block', styles: {} }] },
+      ],
+    }
+
+    const { container } = render(
+      <NoteEditor
+        page={pageWithMarkdown}
+        suggestions={[]}
+        reviewBusy={false}
+        onContinueResearch={vi.fn()}
+        onReview={vi.fn()}
+        onDiscuss={vi.fn()}
+        onChange={vi.fn()}
+        onReady={vi.fn()}
+        onAI={vi.fn()}
+        threads={[]}
+        activeThread={null}
+        threadsInteractive={false}
+        onOpenThread={vi.fn()}
+        onDeleteThread={vi.fn()}
+      />
+    )
+
+    const view = EditorView.findFromDOM(container.querySelector('.cm-content') as HTMLElement)!
+    expect(view.state.doc.toString()).toBe(rawMarkdown)
+  })
+
+  it('performs surgical block insert, replace, move, and remove without altering surrounding Markdown', () => {
+    const ref = createRef<MarkdownEditorHandle>()
+    const rawFence = '```deeptutor-block\n{"id":"rich-1","type":"noteUpload","props":{"name":"pic.png","error":""},"children":[]}\n```'
+    const initial = ['# Heading   with   spacing', '', '- [ ] Keep\n\t- [ ] Indented', '', rawFence].join('\n')
+
+    render(<MarkdownEditor ref={ref} value={initial} />)
+
+    // Insert a block after Heading without re-serializing the checklist or trailing spacing
+    act(() => {
+      const ok = ref.current?.insertMarkdownAtBlock(
+        ref.current.getBlocks()[0].id,
+        'Inserted paragraph',
+        'after'
+      )
+      expect(ok).toBe(true)
+    })
+    expect(ref.current?.getMarkdown()).toContain('# Heading   with   spacing\n\nInserted paragraph\n\n- [ ] Keep\n\t- [ ] Indented')
+
+    // Replace the deeptutor-block fence with an image line surgically
+    act(() => {
+      const ok = ref.current?.replaceDeepTutorBlockWithMarkdown(
+        'rich-1',
+        '![pic.png](/api/assets/pic.png)'
+      )
+      expect(ok).toBe(true)
+    })
+    expect(ref.current?.getMarkdown()).toContain('- [ ] Keep\n\t- [ ] Indented\n\n![pic.png](/api/assets/pic.png)')
+    expect(ref.current?.getMarkdown()).not.toContain('noteUpload')
+
+    // Move Inserted paragraph down below the checklist
+    const insertedId = ref.current!.getBlocks()[1].id
+    act(() => {
+      expect(ref.current?.moveBlock(insertedId, 'down')).toBe(true)
+    })
+    expect(ref.current?.getMarkdown()).toContain('- [ ] Keep\n\t- [ ] Indented\n\nInserted paragraph')
+
+    // Remove Inserted paragraph cleanly
+    act(() => {
+      expect(ref.current?.removeBlock(insertedId)).toBe(true)
+    })
+    expect(ref.current?.getMarkdown()).toBe(
+      '# Heading   with   spacing\n\n- [ ] Keep\n\t- [ ] Indented\n\n![pic.png](/api/assets/pic.png)'
+    )
+  })
+
+  it('drives Live Preview from Lezer AST and ignores markdown-like syntax inside fenced code', () => {
+    const md = [
+      'Cursor here',
+      '',
+      '![Photo](https://example.com/a.png)',
+      '',
+      '| A |  |',
+      '| --- | --- |',
+      '|  | 2 |',
+      '',
+      '- [x] Done',
+      '- Bullet',
+      '',
+      '```markdown',
+      '![InsideCode](https://example.com/code.png)',
+      '- [ ] NotTask',
+      '$not_math$',
+      '<u>not_underline</u>',
+      '```',
+    ].join('\n')
+
+    const { container } = render(<MarkdownEditor mode="notebook" value={md} />)
+    expect(container.querySelector('.cm-dt-image-block img')).toBeTruthy()
+    expect(container.querySelectorAll('.cm-dt-image-block')).toHaveLength(1)
+    expect(container.querySelector('.cm-dt-table')).toBeTruthy()
+    expect(container.querySelectorAll('.cm-dt-checkbox')).toHaveLength(1)
+    expect(container.querySelectorAll('.cm-dt-bullet')).toHaveLength(1)
+    expect(container.querySelectorAll('.cm-dt-math-inline')).toHaveLength(0)
+    expect(container.querySelectorAll('.cm-dt-underline')).toHaveLength(0)
+  })
+
+  it('renders images flanked by adjacent text lines without blank lines and keeps preview when editing the image line', () => {
+    const md = ['1', '![Photo](https://example.com/a.png)', '1'].join('\n')
+    const { container } = render(<MarkdownEditor mode="notebook" value={md} />)
+    const content = container.querySelector('.cm-content') as HTMLElement
+    const view = EditorView.findFromDOM(content)!
+
+    // Cursor on line 1 ("1") -> image renders as block widget, raw image syntax is hidden
+    expect(container.querySelectorAll('.cm-dt-image-block img')).toHaveLength(1)
+    expect(content.textContent).not.toContain('![Photo]')
+
+    // Move cursor to line 3 ("1") right below the image -> image stays rendered (no collapse)
+    act(() => {
+      view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(3).to) })
+    })
+    expect(container.querySelectorAll('.cm-dt-image-block img')).toHaveLength(1)
+    expect(content.textContent).not.toContain('![Photo]')
+
+    // Move cursor onto line 2 (the image line itself) -> raw syntax is editable AND preview stays mounted below
+    act(() => {
+      view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(2).from + 2) })
+    })
+    expect(content.textContent).toContain('![Photo](https://example.com/a.png)')
+    expect(container.querySelectorAll('.cm-dt-image-block img')).toHaveLength(1)
+  })
+
+  it('renders inline images on text lines and renders all widgets in Reading Mode (readOnly)', () => {
+    const inlineMd = 'First line\nBefore ![Icon](https://example.com/i.png) After'
+    const { container, rerender } = render(<MarkdownEditor mode="notebook" value={inlineMd} />)
+    expect(container.querySelectorAll('.cm-dt-image-inline img')).toHaveLength(1)
+
+    // In Reading Mode (readOnly=true), even with cursor at pos 0 on a heading/image line, syntax stays hidden & image renders
+    const readingMd = '![Cover](https://example.com/cover.png)\nCaption line'
+    rerender(<MarkdownEditor mode="notebook" value={readingMd} readOnly={true} />)
+    const content = container.querySelector('.cm-content') as HTMLElement
+    expect(container.querySelectorAll('.cm-dt-image-block img')).toHaveLength(1)
+    expect(content.textContent).not.toContain('![Cover]')
+  })
+
+  it('aligns task list hiding & strikethrough, ==highlight==, code fence hiding & copy, reading link click, and editing block math', () => {
+    const onOpenLink = vi.fn()
+    const md = [
+      'Cursor line',
+      '',
+      '- [x] Done task',
+      '- [ ] Open task',
+      '',
+      'Use ==Obsidian highlight== here and [Internal](/co-writer/p2).',
+      '',
+      '```ts',
+      'const n = 42',
+      '```',
+      '',
+      '$$E=mc^2$$',
+    ].join('\n')
+
+    const { container, rerender } = render(
+      <MarkdownEditor mode="notebook" value={md} onOpenLink={onOpenLink} />
+    )
+    const content = container.querySelector('.cm-content') as HTMLElement
+    const view = EditorView.findFromDOM(content)!
+
+    // 1. Task list hides `- ` before checkbox and strikes completed text
+    expect(container.querySelectorAll('.cm-dt-checkbox')).toHaveLength(2)
+    expect(container.querySelector('.cm-dt-task-done')?.textContent).toContain('Done task')
+    expect(content.textContent).not.toContain('- ')
+
+    // 2. Obsidian ==highlight== hides `==` and applies `.cm-dt-highlight`
+    expect(container.querySelector('.cm-dt-highlight')?.textContent).toBe('Obsidian highlight')
+    expect(content.textContent).not.toContain('==')
+
+    // 3. Fenced code block hides inactive ```ts / ``` fences and renders language + Copy button
+    expect(container.querySelector('.cm-dt-code-fence-hidden')).toBeTruthy()
+    expect(container.querySelector('.cm-dt-code-lang')?.textContent).toBe('ts')
+    expect(container.querySelector('.cm-dt-code-copy')).toBeTruthy()
+    expect(content.textContent).not.toContain('```ts')
+
+    // 4. Editing block math keeps rendered .cm-dt-math-block mounted below
+    const mathLine = view.state.doc.line(view.state.doc.lines)
+    act(() => {
+      view.dispatch({ selection: EditorSelection.cursor(mathLine.from + 3) })
+    })
+    expect(content.textContent).toContain('$$E=mc^2$$')
+    expect(container.querySelector('.cm-dt-math-block')).toBeTruthy()
+
+    // 5. Link click requires Ctrl/Cmd in Live Preview, single click in Reading Mode (readOnly=true)
+    const linkEl = container.querySelector('.cm-dt-link[data-href="/co-writer/p2"]') as HTMLElement
+    fireEvent.click(linkEl)
+    expect(onOpenLink).not.toHaveBeenCalled()
+
+    rerender(
+      <MarkdownEditor mode="notebook" value={md} readOnly={true} onOpenLink={onOpenLink} />
+    )
+    const readLinkEl = container.querySelector('.cm-dt-link[data-href="/co-writer/p2"]') as HTMLElement
+    fireEvent.click(readLinkEl)
+    expect(onOpenLink).toHaveBeenCalledWith('/co-writer/p2')
+
+    // 6. toggleInlineFormat('mark') wraps/unwraps with ==...==
+    const formatHost = document.createElement('div')
+    const formatView = new EditorView({
+      state: EditorState.create({
+        doc: 'highlight me',
+        selection: EditorSelection.range(0, 9),
+      }),
+      parent: formatHost,
+    })
+    toggleInlineFormat(formatView, 'mark')
+    expect(formatView.state.doc.toString()).toBe('==highlight== me')
+    toggleInlineFormat(formatView, 'mark')
+    expect(formatView.state.doc.toString()).toBe('highlight me')
+    formatView.destroy()
+  })
+
+  it('steps ArrowDown and ArrowUp into replaced block math instead of skipping over it', () => {
+    const md = ['Above line', '$$E=mc^2$$', 'Below line'].join('\n')
+    const { container } = render(<MarkdownEditor mode="notebook" value={md} />)
+    const content = container.querySelector('.cm-content') as HTMLElement
+    const view = EditorView.findFromDOM(content)!
+
+    // ArrowDown from line 1 enters line 2 ($$E=mc^2$$)
+    act(() => {
+      view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(1).from) })
+    })
+    fireEvent.keyDown(content, { key: 'ArrowDown' })
+    expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(2)
+
+    // ArrowUp from line 3 enters line 2 ($$E=mc^2$$)
+    act(() => {
+      view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(3).from) })
+    })
+    fireEvent.keyDown(content, { key: 'ArrowUp' })
+    expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(2)
+  })
+
+  it('auto-pairs Obsidian Markdown delimiters (*, **, `, $, $$, ~~, ==) and deletes empty pairs on Backspace', () => {
+    const ref = createRef<MarkdownEditorHandle>()
+    const { container } = render(<MarkdownEditor ref={ref} mode="notebook" value="" />)
+    const content = container.querySelector('.cm-content') as HTMLElement
+    const view = EditorView.findFromDOM(content)!
+
+    const typeChars = (chars: string) => {
+      for (const ch of chars) {
+        const pos = view.state.selection.main.head
+        const handled = view.state.facet(EditorView.inputHandler).some(fn =>
+          fn(view, pos, pos, ch, () =>
+            view.state.update({
+              changes: { from: pos, to: pos, insert: ch },
+              selection: EditorSelection.cursor(pos + ch.length),
+            })
+          )
+        )
+        if (!handled) {
+          view.dispatch({
+            changes: { from: pos, to: pos, insert: ch },
+            selection: EditorSelection.cursor(pos + ch.length),
+          })
+        }
+      }
+    }
+
+    // `*` -> `*|*`, second `*` -> `**|**`, Backspace deletes `****`
+    act(() => typeChars('*'))
+    expect(ref.current?.getMarkdown()).toBe('**')
+    expect(view.state.selection.main.head).toBe(1)
+
+    act(() => typeChars('*'))
+    expect(ref.current?.getMarkdown()).toBe('****')
+    expect(view.state.selection.main.head).toBe(2)
+
+    fireEvent.keyDown(content, { key: 'Backspace' })
+    expect(ref.current?.getMarkdown()).toBe('')
+
+    // `==` -> `==|==`
+    act(() => typeChars('=='))
+    expect(ref.current?.getMarkdown()).toBe('====')
+    expect(view.state.selection.main.head).toBe(2)
+
+    // Clear and test `$` -> `$|$`, `$$` -> `$$|$$`
+    act(() => {
+      ref.current?.setMarkdown('')
+      view.dispatch({ selection: EditorSelection.cursor(0) })
+      typeChars('$$')
+    })
+    expect(ref.current?.getMarkdown()).toBe('$$$$')
+    expect(view.state.selection.main.head).toBe(2)
+
+    // Clear and test `` ` `` -> `` `|` ``
+    act(() => {
+      ref.current?.setMarkdown('')
+      view.dispatch({ selection: EditorSelection.cursor(0) })
+      typeChars('`')
+    })
+    expect(ref.current?.getMarkdown()).toBe('``')
+    expect(view.state.selection.main.head).toBe(1)
+
+    // Overtype closing tokens for `**bold**`, `[[note]]`, `==mark==` and skip mid-word `2*3`, `foo_bar`
+    act(() => {
+      ref.current?.setMarkdown('')
+      view.dispatch({ selection: EditorSelection.cursor(0) })
+      typeChars('**bold**')
+    })
+    expect(ref.current?.getMarkdown()).toBe('**bold**')
+
+    act(() => {
+      ref.current?.setMarkdown('')
+      view.dispatch({ selection: EditorSelection.cursor(0) })
+      typeChars('[[note]]')
+    })
+    expect(ref.current?.getMarkdown()).toBe('[[note]]')
+
+    act(() => {
+      ref.current?.setMarkdown('')
+      view.dispatch({ selection: EditorSelection.cursor(0) })
+      typeChars('==mark==')
+    })
+    expect(ref.current?.getMarkdown()).toBe('==mark==')
+
+    act(() => {
+      ref.current?.setMarkdown('')
+      view.dispatch({ selection: EditorSelection.cursor(0) })
+      typeChars('2*3 foo_bar')
+    })
+    expect(ref.current?.getMarkdown()).toBe('2*3 foo_bar')
+
+    // Standard brackets/quotes keep cursor inside the pair
+    for (const [open, expected] of [
+      ['(', '()'],
+      ['[', '[]'],
+      ['{', '{}'],
+      ['"', '""'],
+      ["'", "''"],
+    ] as const) {
+      act(() => {
+        ref.current?.setMarkdown('')
+        view.dispatch({ selection: EditorSelection.cursor(0) })
+        typeChars(open)
+      })
+      expect(ref.current?.getMarkdown()).toBe(expected)
+      expect(view.state.selection.main.head).toBe(1)
+    }
+
+    // Triple backtick fence & escaped character (`\*`) & multi-cursor pairing
+    act(() => {
+      ref.current?.setMarkdown('')
+      view.dispatch({ selection: EditorSelection.cursor(0) })
+      typeChars('```')
+    })
+    expect(ref.current?.getMarkdown()).toBe('``````')
+    expect(view.state.selection.main.head).toBe(3)
+
+    act(() => {
+      ref.current?.setMarkdown('\\')
+      view.dispatch({ selection: EditorSelection.cursor(1) })
+      typeChars('*')
+    })
+    expect(ref.current?.getMarkdown()).toBe('\\*')
+
+    act(() => {
+      ref.current?.setMarkdown('a\nb')
+      view.dispatch({
+        selection: EditorSelection.create([
+          EditorSelection.cursor(1),
+          EditorSelection.cursor(3),
+        ]),
+      })
+      typeChars('(')
+    })
+    expect(ref.current?.getMarkdown()).toBe('a()\nb()')
   })
 })

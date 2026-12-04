@@ -379,3 +379,65 @@ def test_cards_drop_stray_text_and_tell_the_model_what_they_hold():
     assert "content" not in timeline
     assert "1771 — Priestley" in card_content(timeline)
     assert card_content(block()) == ""
+
+
+def test_verbatim_markdown_persists_until_block_only_mutation(store):
+    doc = page(store)
+    raw_md = "- [ ] Parent\n\t- [ ] Child\n\n\n\tIndented line"
+    updated = store.update_document(
+        doc.id,
+        blocks=doc.blocks,
+        markdown=raw_md,
+        expected_revision=0,
+    )
+    assert updated.markdown == raw_md
+    assert store.load_document(doc.id).markdown == raw_md
+
+    # A block-only update (without markdown) clears verbatim markdown so the UI re-projects.
+    block_only = store.update_document(
+        doc.id,
+        blocks=[block("a", "Updated")],
+        expected_revision=1,
+    )
+    assert block_only.markdown is None
+
+
+def test_review_clears_verbatim_markdown(store):
+    doc = page(store)
+    store.update_document(
+        doc.id,
+        blocks=doc.blocks,
+        markdown="Custom   spacing",
+        expected_revision=0,
+    )
+    suggestion = propose(store, doc.id, operation="replace", block_id="a", markdown="Better")
+    reviewed = review(store, doc.id, suggestion["id"], accept=True, blocks=[block("new", "Better")])
+    assert reviewed.markdown is None
+
+
+def test_blocks_to_markdown_keeps_consecutive_list_items_tight():
+    items = [
+        {
+            "id": "t1",
+            "type": "checkListItem",
+            "props": {"checked": False},
+            "content": [{"type": "text", "text": "One", "styles": {}}],
+            "children": [
+                {
+                    "id": "t1-c",
+                    "type": "checkListItem",
+                    "props": {"checked": True},
+                    "content": [{"type": "text", "text": "Sub", "styles": {}}],
+                    "children": [],
+                }
+            ],
+        },
+        {
+            "id": "t2",
+            "type": "checkListItem",
+            "props": {"checked": False},
+            "content": [{"type": "text", "text": "Two", "styles": {}}],
+            "children": [],
+        },
+    ]
+    assert blocks_to_markdown(items) == "- [ ] One\n  - [x] Sub\n- [ ] Two"

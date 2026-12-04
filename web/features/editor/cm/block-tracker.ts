@@ -87,12 +87,16 @@ export function getBlockIdAtPos(state: EditorState, pos: number): string | null 
   const track = state.field(blockTrackerField, false)
   if (!track || !track.spans.length) return null
   const line = state.doc.lineAt(Math.max(0, Math.min(pos, state.doc.length))).number
+  let preceding: ParsedMarkdownBlockSpan | null = null
   for (const span of track.spans) {
     if (line >= span.fromLine && line <= span.toLine) {
       return span.block.id
     }
+    if (span.toLine < line) {
+      preceding = span
+    }
   }
-  return track.spans[0]?.block.id ?? null
+  return (preceding ?? track.spans[0])?.block.id ?? null
 }
 
 export function getSpanForBlockId(

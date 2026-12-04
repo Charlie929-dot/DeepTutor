@@ -219,8 +219,17 @@ def inline_markdown(content: Any) -> str:
     return "".join(result)
 
 
+_UNORDERED_LIST_TYPES = frozenset({"bulletListItem", "checkListItem", "toggleListItem"})
+
+
+def _same_tight_list_group(prev_kind: str | None, curr_kind: str | None) -> bool:
+    if prev_kind == "numberedListItem" and curr_kind == "numberedListItem":
+        return True
+    return prev_kind in _UNORDERED_LIST_TYPES and curr_kind in _UNORDERED_LIST_TYPES
+
+
 def blocks_to_markdown(blocks: list[dict[str, Any]], depth: int = 0) -> str:
-    parts = []
+    entries: list[tuple[str, str]] = []
     for block in blocks:
         kind, props = block.get("type"), block.get("props") or {}
         text = inline_markdown(block.get("content"))
@@ -304,15 +313,29 @@ def blocks_to_markdown(blocks: list[dict[str, Any]], depth: int = 0) -> str:
                         text += f"\n\n[{item.get('filename') or item.get('title') or 'Media'}]({item['url']})"
             if props.get("sourceUrl"):
                 text += f"\n\n[Source]({props['sourceUrl']})"
-        if text:
-            parts.append("\n".join("  " * depth + line for line in text.splitlines()))
+        children_md = ""
         if block.get("children"):
-            parts.append(
-                blocks_to_markdown(
-                    block["children"], depth if kind in {"noteColumns", "noteColumn"} else depth + 1
-                )
+            children_md = blocks_to_markdown(
+                block["children"], depth if kind in {"noteColumns", "noteColumn"} else depth + 1
             )
-    return "\n\n".join(parts)
+        if text:
+            own_md = "\n".join("  " * depth + line for line in text.splitlines())
+            if children_md and _same_tight_list_group(kind, kind):
+                entries.append((kind or "", f"{own_md}\n{children_md}"))
+                continue
+            entries.append((kind or "", own_md))
+        if children_md:
+            entries.append(("", children_md))
+
+    output = ""
+    prev_kind: str | None = None
+    for curr_kind, chunk in entries:
+        if prev_kind is not None:
+            sep = "\n" if _same_tight_list_group(prev_kind, curr_kind) else "\n\n"
+            output += sep
+        output += chunk
+        prev_kind = curr_kind
+    return output
 
 
 def walk_blocks(blocks):

@@ -83,6 +83,35 @@ def test_assets_are_scoped_and_cannot_escape(client, storage):
         ).status_code
         == 400
     )
+    assert (
+        client.post(
+            f"/api/documents/{page.id}/assets",
+            files={"file": ("x.svg", "<svg/>", "image/svg+xml")},
+        ).status_code
+        == 400
+    )
+
+    md_res = client.post(
+        f"/api/documents/{page.id}/assets",
+        files={"file": ("note.md", b"# Hello", "application/octet-stream")},
+    )
+    assert md_res.status_code == 200
+    md_url = md_res.json()["url"]
+    assert ".md" in md_url
+    md_get = client.get(md_url)
+    assert md_get.status_code == 200
+    assert md_get.content == b"# Hello"
+    assert md_get.headers.get("x-content-type-options") == "nosniff"
+    assert md_get.headers.get("content-type", "").startswith("text/plain")
+
+    zip_res = client.post(
+        f"/api/documents/{page.id}/assets",
+        files={"file": ("bundle.zip", b"PK\x03\x04", "application/zip")},
+    )
+    assert zip_res.status_code == 200
+    zip_get = client.get(zip_res.json()["url"])
+    assert zip_get.status_code == 200
+    assert "attachment" in zip_get.headers.get("content-disposition", "")
 
 
 def test_flashcard_schedule_follows_content_and_rejects_unknown_cards(storage):

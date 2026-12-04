@@ -9,6 +9,7 @@ export interface NoteBlock {
   children?: NoteBlock[]
 }
 export interface NotePage extends CoWriterDocument {
+  markdown?: string | null
   blocks: NoteBlock[] | null
   revision: number
   parent_id: string | null

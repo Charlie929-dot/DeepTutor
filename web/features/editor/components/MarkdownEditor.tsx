@@ -14,7 +14,6 @@ import {
   type CSSProperties,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab, redo, selectAll, undo } from '@codemirror/commands'
 import { json } from '@codemirror/lang-json'
 import { javascript } from '@codemirror/lang-javascript'
@@ -26,6 +25,7 @@ import {
   foldedRanges,
   foldGutter,
   foldKeymap,
+  indentUnit,
   LanguageDescription,
   unfoldEffect,
 } from '@codemirror/language'
@@ -67,12 +67,17 @@ import {
 import {
   deepTutorBlocksField,
   getDeepTutorPortalSlots,
+  insertMarkdownAtBlockInView,
+  moveBlockInView,
+  removeBlockInView,
+  replaceDeepTutorBlockWithMarkdownInView,
   setDeepTutorLiveModeEffect,
   updateDeepTutorBlockInView,
 } from '../cm/deeptutor-blocks'
 import {
   livePreviewBlockField,
   livePreviewInlinePlugin,
+  livePreviewVerticalMotionKeymap,
   markdownFoldService,
   mouseSelectingField,
   mouseSelectionTracker,
@@ -383,7 +388,9 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
       view.dispatch({
         effects: [
           livePreviewCompartmentRef.current.reconfigure(
-            nextSource ? [lineNumbers()] : [livePreviewBlockField, livePreviewInlinePlugin]
+            nextSource
+              ? [lineNumbers()]
+              : [livePreviewBlockField, livePreviewInlinePlugin, livePreviewVerticalMotionKeymap]
           ),
           setDeepTutorLiveModeEffect.of(!nextSource),
         ],
@@ -551,6 +558,26 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
         updateDeepTutorBlock: (blockId, payloadOrBlock) => {
           if (!viewRef.current) return false
           return updateDeepTutorBlockInView(viewRef.current, blockId, payloadOrBlock)
+        },
+        insertMarkdownAtBlock: (anchorBlockId, snippet, mode = 'after') => {
+          if (!viewRef.current) return false
+          return insertMarkdownAtBlockInView(viewRef.current, anchorBlockId, snippet, mode)
+        },
+        replaceDeepTutorBlockWithMarkdown: (blockId, markdownSnippet) => {
+          if (!viewRef.current) return false
+          return replaceDeepTutorBlockWithMarkdownInView(
+            viewRef.current,
+            blockId,
+            markdownSnippet
+          )
+        },
+        removeBlock: blockId => {
+          if (!viewRef.current) return false
+          return removeBlockInView(viewRef.current, blockId)
+        },
+        moveBlock: (blockId, direction) => {
+          if (!viewRef.current) return false
+          return moveBlockInView(viewRef.current, blockId, direction)
         },
         getDeepTutorBlocks: () =>
           viewRef.current ? getDeepTutorPortalSlots(viewRef.current.state) : [],
@@ -740,7 +767,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
           return false
         },
         click(event, view) {
-          if (!(event.ctrlKey || event.metaKey)) return false
+          if (!view.state.readOnly && !(event.ctrlKey || event.metaKey)) return false
           if (!view.state.selection.main.empty) return false
           const target = event.target as HTMLElement | null
           const linkEl = target?.closest<HTMLElement>('.cm-dt-link[data-href]')
@@ -842,9 +869,15 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
           if (!files.length) return false
           event.preventDefault()
           event.stopPropagation()
+          let dropPos: number | null = null
+          try {
+            dropPos = view.posAtCoords({ x: event.clientX, y: event.clientY })
+          } catch {
+            dropPos = null
+          }
           callbacksRef.current.onUploadFiles?.(
             files,
-            getBlockIdAtPos(view.state, view.state.selection.main.head)
+            getBlockIdAtPos(view.state, dropPos ?? view.state.selection.main.head)
           )
           return true
         },
@@ -854,12 +887,18 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
         doc: startMd,
         extensions: [
           EditorView.lineWrapping,
+          EditorState.allowMultipleSelections.of(true),
+          EditorState.tabSize.of(4),
+          indentUnit.of('\t'),
           drawSelection(),
           dropCursor(),
           history(),
-          closeBrackets(),
           bracketAndWrapExtension,
-          markdown({ base: markdownLanguage, codeLanguages: CODE_LANGUAGES }),
+          markdown({
+            base: markdownLanguage,
+            codeLanguages: CODE_LANGUAGES,
+            addKeymap: false,
+          }),
           editorThemeExtension,
           mouseSelectingField,
           mouseSelectionTracker,
@@ -883,7 +922,6 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
             : []),
           createMarkdownKeymap(),
           keymap.of([
-            ...closeBracketsKeymap,
             ...foldKeymap,
             ...defaultKeymap,
             ...historyKeymap,
@@ -892,7 +930,7 @@ export const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorPro
           livePreviewCompartmentRef.current.of(
             isSourceModeRef.current
               ? [lineNumbers()]
-              : [livePreviewBlockField, livePreviewInlinePlugin]
+              : [livePreviewBlockField, livePreviewInlinePlugin, livePreviewVerticalMotionKeymap]
           ),
           readOnlyCompartmentRef.current.of([
             EditorState.readOnly.of(readOnly),

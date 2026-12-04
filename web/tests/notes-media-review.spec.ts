@@ -27,11 +27,19 @@ it('keeps rendered Visualize Manim artifacts as animation learning blocks', () =
   expect(JSON.parse(String(block.props.data))).toEqual(payload)
 })
 
-it('validates media before upload and keeps PDF downloadable', () => {
+it('validates media and general attachments like Obsidian while blocking active HTML/executable types', () => {
   expect(noteMediaType({ type: 'application/pdf', size: 100 })).toBe('file')
+  expect(noteMediaType({ type: 'text/markdown', size: 100, name: 'notes.md' })).toBe('file')
+  expect(noteMediaType({ type: '', size: 100, name: 'notes.md' })).toBe('file')
+  expect(noteMediaType({ type: 'application/octet-stream', size: 100, name: 'archive.zip' })).toBe('file')
+  expect(noteMediaType({ type: 'text/plain', size: 100, name: 'readme.txt' })).toBe('file')
+  expect(noteMediaType({ type: '', size: 100, name: 'report.docx' })).toBe('file')
   expect(noteMediaType({ type: 'audio/wav', size: 100 })).toBe('audio')
   expect(noteMediaType({ type: 'video/mp4', size: 100 })).toBe('video')
   expect(() => noteMediaType({ type: 'text/html', size: 100 })).toThrow('Unsupported')
+  expect(() => noteMediaType({ type: 'image/svg+xml', size: 100, name: 'bad.svg' })).toThrow('Unsupported')
+  expect(() => noteMediaType({ type: '', size: 100, name: 'payload.html' })).toThrow('Unsupported')
+  expect(() => noteMediaType({ type: '', size: 100, name: 'run.exe' })).toThrow('Unsupported')
   expect(() => noteMediaType({ type: 'image/png', size: 0 })).toThrow('25 MB')
   expect(() => noteMediaType({ type: 'image/png', size: 26 * 1024 * 1024 })).toThrow('25 MB')
 })

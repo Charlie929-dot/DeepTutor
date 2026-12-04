@@ -53,6 +53,7 @@ import {
   markdownToNoteBlocks,
   noteBlocksToMarkdown,
   parseDeepTutorBlockJson,
+  serializeDeepTutorBlockFence,
 } from '@/features/editor/model/document-bridge'
 import type { FavoriteSnapshot } from '@/lib/favorite-content'
 import { apiFetch, apiUrl } from '@/lib/api'
@@ -245,6 +246,13 @@ function resolveInitialBlocks(page: NotePage): NoteBlock[] {
   return ensureNonEmptyBlocks(parseLegacyNoteContent(page.content || ''))
 }
 
+function resolveInitialMarkdown(page: NotePage, initialBlocks: NoteBlock[]): string {
+  if (typeof page.markdown === 'string') {
+    return page.markdown
+  }
+  return noteBlocksToMarkdown(initialBlocks)
+}
+
 function InlineReviewCards({
   suggestions,
   existingIds,
@@ -377,6 +385,7 @@ export default function NoteEditor({
   focusMode = false,
   typewriterMode = false,
   onSourceModeChange,
+  onBlur,
 }: {
   page: NotePage
   suggestions: NoteSuggestion[]
@@ -385,7 +394,7 @@ export default function NoteEditor({
   onContinueResearch: (suggestion: NoteSuggestion) => void
   onReview: (suggestion: NoteSuggestion, accept: boolean) => void
   onDiscuss: (suggestion: NoteSuggestion) => void
-  onChange: (blocks: NoteBlock[]) => void
+  onChange: (blocks: NoteBlock[], markdown?: string) => void
   onReady: (handle: NoteEditorHandle) => void
   onAI: (ask: NoteAsk) => void
   threads: NoteThreadView[]
@@ -400,6 +409,7 @@ export default function NoteEditor({
   focusMode?: boolean
   typewriterMode?: boolean
   onSourceModeChange?: (enabled: boolean) => void
+  onBlur?: () => void
 }) {
   const { t, i18n } = useTranslation()
   const router = useRouter()
@@ -407,7 +417,7 @@ export default function NoteEditor({
   const initialBlocks = useMemo(() => resolveInitialBlocks(page), [page.id]) // eslint-disable-line react-hooks/exhaustive-deps
   const [blocks, setBlocks] = useState<NoteBlock[]>(initialBlocks)
   const [editorMarkdown, setEditorMarkdown] = useState<string>(() =>
-    noteBlocksToMarkdown(initialBlocks)
+    resolveInitialMarkdown(page, initialBlocks)
   )
   const [editable, setEditable] = useState(true)
 
@@ -460,7 +470,7 @@ export default function NoteEditor({
     setEditorMarkdown(nextMd)
     changeListenersRef.current.forEach(cb => cb())
     if (emitToParent) {
-      latestRef.current.onChange(normalized)
+      latestRef.current.onChange(normalized, nextMd)
     }
   }, [])
 
@@ -472,20 +482,22 @@ export default function NoteEditor({
       const updated = updater(existing)
       if (updated === existing) return
 
-      const nextBlocks = current.map(b => (b.id === blockId ? updated : b))
-      blocksRef.current = nextBlocks
-      setBlocks(nextBlocks)
-      changeListenersRef.current.forEach(cb => cb())
-
-      const updatedInMuya =
-        !sourceModeRef.current &&
-        Boolean(markTextRef.current?.updateDeepTutorBlock(blockId, updated, 'user'))
-      if (!updatedInMuya) {
-        setEditorMarkdown(noteBlocksToMarkdown(nextBlocks))
+      const updatedInEditor = Boolean(
+        markTextRef.current?.updateDeepTutorBlock(blockId, updated, 'user')
+      )
+      if (updatedInEditor) {
+        return
       }
 
+      const nextBlocks = current.map(b => (b.id === blockId ? updated : b))
+      const nextMd = noteBlocksToMarkdown(nextBlocks)
+      blocksRef.current = nextBlocks
+      setBlocks(nextBlocks)
+      setEditorMarkdown(nextMd)
+      changeListenersRef.current.forEach(cb => cb())
+
       if (emitToParent) {
-        latestRef.current.onChange(nextBlocks)
+        latestRef.current.onChange(nextBlocks, nextMd)
       }
     },
     []
@@ -499,7 +511,7 @@ export default function NoteEditor({
       const fresh = resolveInitialBlocks(page)
       blocksRef.current = fresh
       setBlocks(fresh)
-      setEditorMarkdown(noteBlocksToMarkdown(fresh))
+      setEditorMarkdown(resolveInitialMarkdown(page, fresh))
       activeBlockIdRef.current = fresh[0]?.id ?? null
       setMenu(null)
     }
@@ -534,31 +546,50 @@ export default function NoteEditor({
           props: { name: file.name, error: '' },
           children: [],
         }
-        commitBlocks(insertBlocksAfter(blocksRef.current, anchor, [placeholder]), true)
+        const insertedPlaceholder = Boolean(
+          markTextRef.current?.insertMarkdownAtBlock(
+            anchor,
+            serializeDeepTutorBlockFence(placeholder),
+            'after'
+          )
+        )
+        if (!insertedPlaceholder) {
+          commitBlocks(insertBlocksAfter(blocksRef.current, anchor, [placeholder]), true)
+        }
         try {
           const type = noteMediaType(file)
           const url = await uploadAssetFile(file)
+          const safeUrl = safeNoteUrl(typeof url === 'string' ? url : '') || ''
           const uploadedBlock: NoteBlock =
             type === 'image'
               ? {
                   id,
                   type: 'image',
-                  props: { url: typeof url === 'string' ? url : '', name: file.name, caption: '' },
+                  props: { url: safeUrl, name: file.name, caption: '' },
                   children: [],
                 }
               : {
                   id,
                   type,
-                  props: { url: typeof url === 'string' ? url : '', name: file.name },
+                  props: { url: safeUrl, name: file.name },
                   children: [],
                 }
-          const currentBlocks = blocksRef.current
-          if (currentBlocks.some(b => b.id === id)) {
-            const replaced = currentBlocks.map(b => (b.id === id ? uploadedBlock : b))
-            commitBlocks(replaced, true)
+          const replacementMd =
+            type === 'image'
+              ? `![${file.name}](${safeUrl})`
+              : serializeDeepTutorBlockFence(uploadedBlock)
+          const replacedInView = Boolean(
+            markTextRef.current?.replaceDeepTutorBlockWithMarkdown(id, replacementMd)
+          )
+          if (!replacedInView) {
+            const currentBlocks = blocksRef.current
+            if (currentBlocks.some(b => b.id === id)) {
+              const replaced = currentBlocks.map(b => (b.id === id ? uploadedBlock : b))
+              commitBlocks(replaced, true)
+            }
           }
-          if (type === 'image') {
-            markTextRef.current?.focus('end')
+          if (type !== 'image') {
+            markTextRef.current?.focusBlock(id)
           }
         } catch (err) {
           updateRichBlock(
@@ -606,13 +637,28 @@ export default function NoteEditor({
       parse: markdown => parseLegacyNoteContent(markdown),
       insertClip: (title, markdown, sourceUrl, sourceId = '', favorite) => {
         const clip = buildClipBlock({ title, markdown, sourceUrl, sourceId, favorite })
-        commitBlocks(insertBlocksAfter(blocksRef.current, activeBlockIdRef.current, [clip]), true)
+        const inserted = Boolean(
+          markTextRef.current?.insertMarkdownAtBlock(
+            activeBlockIdRef.current,
+            serializeDeepTutorBlockFence(clip),
+            'after'
+          )
+        )
+        if (!inserted) {
+          commitBlocks(insertBlocksAfter(blocksRef.current, activeBlockIdRef.current, [clip]), true)
+        }
         activeBlockIdRef.current = clip.id
       },
       insertClips: clips => {
         if (!clips.length) return
         const created = clips.map(buildClipBlock)
-        commitBlocks(insertBlocksAfter(blocksRef.current, activeBlockIdRef.current, created), true)
+        const snippet = created.map(serializeDeepTutorBlockFence).join('\n\n')
+        const inserted = Boolean(
+          markTextRef.current?.insertMarkdownAtBlock(activeBlockIdRef.current, snippet, 'after')
+        )
+        if (!inserted) {
+          commitBlocks(insertBlocksAfter(blocksRef.current, activeBlockIdRef.current, created), true)
+        }
         const lastId = created.at(-1)?.id
         if (lastId) activeBlockIdRef.current = lastId
       },
@@ -633,7 +679,16 @@ export default function NoteEditor({
           props: { kind, prompt, markdown: '', data: '{}', sourceUrl: '' },
           children: [],
         }
-        commitBlocks(insertBlocksAfter(currentBlocks, blockId, [created]), true)
+        const inserted = Boolean(
+          markTextRef.current?.insertMarkdownAtBlock(
+            blockId,
+            serializeDeepTutorBlockFence(created),
+            'after'
+          )
+        )
+        if (!inserted) {
+          commitBlocks(insertBlocksAfter(currentBlocks, blockId, [created]), true)
+        }
         return created.id
       },
       updateLearningPrompt: (blockId, prompt) => {
@@ -669,7 +724,7 @@ export default function NoteEditor({
     }
 
     if (page.blocks === null) {
-      latestRef.current.onChange(blocksRef.current)
+      latestRef.current.onChange(blocksRef.current, editorMarkdown)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page.id])
@@ -696,11 +751,20 @@ export default function NoteEditor({
 
   const insertRichBlockFromSlash = useCallback(
     (block: NoteBlock, focusForm = false) => {
-      const split = markTextRef.current?.consumeSlashTrigger()
-      if (!split) {
-        commitBlocks(insertBlocksAfter(blocksRef.current, activeBlockIdRef.current, [block]), true)
-      } else {
-        commitBlocks([...split.beforeBlocks, block, ...split.afterBlocks], true)
+      const inserted = Boolean(
+        markTextRef.current?.insertMarkdownAtBlock(
+          null,
+          serializeDeepTutorBlockFence(block),
+          'replaceSlash'
+        )
+      )
+      if (!inserted) {
+        const split = markTextRef.current?.consumeSlashTrigger()
+        if (!split) {
+          commitBlocks(insertBlocksAfter(blocksRef.current, activeBlockIdRef.current, [block]), true)
+        } else {
+          commitBlocks([...split.beforeBlocks, block, ...split.afterBlocks], true)
+        }
       }
 
       setMenu(null)
@@ -929,20 +993,10 @@ export default function NoteEditor({
         ['ai', '生成', '续写'],
         Sparkles,
         () => {
-          const split = markTextRef.current?.consumeSlashTrigger()
-          let nextId = menu.blockId || activeBlockIdRef.current
-          if (split) {
-            const combined = [...split.beforeBlocks, ...split.afterBlocks]
-            if (combined.length) {
-              commitBlocks(combined, true)
-            } else {
-              const fallback = emptyParagraphBlock(split.anchorBlockId || createId())
-              commitBlocks([fallback], true)
-              nextId = fallback.id
-            }
-          }
+          markTextRef.current?.transformBlock('paragraph')
           setMenu(null)
-          const bid = nextId || blocksRef.current[0]?.id || ''
+          const bid =
+            menu.blockId || activeBlockIdRef.current || blocksRef.current[0]?.id || ''
           latestRef.current.onAI({ blockId: bid })
         },
         'ai'
@@ -1288,10 +1342,16 @@ export default function NoteEditor({
           allBlocks={blocks}
           readOnly={!editable || readOnly}
           onUpdate={(id, updater) => updateRichBlock(id, updater, true)}
-          onRemove={id => commitBlocks(blocksRef.current.filter(b => b.id !== id), true)}
-          onMove={(id, direction) =>
-            commitBlocks(moveBlockInList(blocksRef.current, id, direction), true)
-          }
+          onRemove={id => {
+            if (!markTextRef.current?.removeBlock(id)) {
+              commitBlocks(blocksRef.current.filter(b => b.id !== id), true)
+            }
+          }}
+          onMove={(id, direction) => {
+            if (!markTextRef.current?.moveBlock(id, direction)) {
+              commitBlocks(moveBlockInList(blocksRef.current, id, direction), true)
+            }
+          }}
           onAsk={id => latestRef.current.onAI({ blockId: id })}
         />
       )
@@ -1369,7 +1429,16 @@ export default function NoteEditor({
                   props: { kind, prompt: '', markdown: '', data: '{}', sourceUrl: '' },
                   children: [],
                 }
-        commitBlocks(insertBlocksAfter(blocksRef.current, anchorId, [block]), true)
+        const inserted = Boolean(
+          markTextRef.current?.insertMarkdownAtBlock(
+            anchorId,
+            serializeDeepTutorBlockFence(block),
+            'after'
+          )
+        )
+        if (!inserted) {
+          commitBlocks(insertBlocksAfter(blocksRef.current, anchorId, [block]), true)
+        }
         activeBlockIdRef.current = block.id
       },
     }),
@@ -1418,13 +1487,14 @@ export default function NoteEditor({
             try {
               const type = noteMediaType(file)
               const url = await uploadAssetFile(file)
+              const safeUrl = safeNoteUrl(typeof url === 'string' ? url : '') || ''
               const uploaded: NoteBlock =
                 type === 'image'
                   ? {
                       id: retryId,
                       type: 'image',
                       props: {
-                        url: typeof url === 'string' ? url : '',
+                        url: safeUrl,
                         name: file.name,
                         caption: '',
                       },
@@ -1433,11 +1503,20 @@ export default function NoteEditor({
                   : {
                       id: retryId,
                       type,
-                      props: { url: typeof url === 'string' ? url : '', name: file.name },
+                      props: { url: safeUrl, name: file.name },
                       children: [],
                     }
-              const nextBlocks = blocksRef.current.map(b => (b.id === retryId ? uploaded : b))
-              commitBlocks(nextBlocks, true)
+              const replacementMd =
+                type === 'image'
+                  ? `![${file.name}](${safeUrl})`
+                  : serializeDeepTutorBlockFence(uploaded)
+              const replacedInView = Boolean(
+                markTextRef.current?.replaceDeepTutorBlockWithMarkdown(retryId, replacementMd)
+              )
+              if (!replacedInView) {
+                const nextBlocks = blocksRef.current.map(b => (b.id === retryId ? uploaded : b))
+                commitBlocks(nextBlocks, true)
+              }
             } catch (err) {
               updateRichBlock(
                 retryId,
@@ -1486,7 +1565,7 @@ export default function NoteEditor({
           setBlocks(normalized)
           setEditorMarkdown(nextMarkdown)
           changeListenersRef.current.forEach(cb => cb())
-          latestRef.current.onChange(normalized)
+          latestRef.current.onChange(normalized, nextMarkdown)
         }}
         onActiveBlockChange={blockId => {
           if (blockId) {
@@ -1537,6 +1616,7 @@ export default function NoteEditor({
         onUploadFiles={(files, afterBlockId) => {
           void handleUploadFiles(files, afterBlockId)
         }}
+        onBlur={onBlur}
       />
 
       {pendingSuggestions.length > 0 && (
